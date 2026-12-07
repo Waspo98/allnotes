@@ -58,6 +58,14 @@ fun WorkspaceScreen(
     val coroutineScope = rememberCoroutineScope()
 
     fun dismissActiveOverlayOrSearch(): Boolean = when {
+        state.inkState.fullScreenDrawingBlockId != null -> {
+            viewModel.dispatch(WorkspaceAction.CloseFullScreenDrawing)
+            true
+        }
+        state.inkState.isInkToolbarVisible || state.inkState.isAnnotationOverlayActive -> {
+            viewModel.dispatch(WorkspaceAction.SetInkToolbarVisible(false))
+            true
+        }
         state.previewAttachment != null -> {
             viewModel.dispatch(WorkspaceAction.DismissAttachmentPreview)
             true
@@ -90,7 +98,10 @@ fun WorkspaceScreen(
     }
 
     PlatformBackHandler(
-        enabled = state.previewAttachment != null ||
+        enabled = state.inkState.fullScreenDrawingBlockId != null ||
+            state.inkState.isInkToolbarVisible ||
+            state.inkState.isAnnotationOverlayActive ||
+            state.previewAttachment != null ||
             state.activeDialog != ActiveDialog.NONE ||
             state.isBlockInsertSheetOpen ||
             state.isMobileHierarchySheetOpen ||
@@ -114,12 +125,18 @@ fun WorkspaceScreen(
             .fillMaxSize()
             .focusable()
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown &&
-                    !event.isCtrlPressed &&
-                    !event.isMetaPressed &&
-                    event.key == Key.Escape
-                ) {
-                    return@onPreviewKeyEvent dismissActiveOverlayOrSearch()
+                if (event.type == KeyEventType.KeyDown && !event.isCtrlPressed && !event.isMetaPressed) {
+                    when (event.key) {
+                        Key.Escape -> return@onPreviewKeyEvent dismissActiveOverlayOrSearch()
+                        Key.PageUp -> {
+                            viewModel.dispatch(WorkspaceAction.RequestPageScroll(-1))
+                            return@onPreviewKeyEvent true
+                        }
+                        Key.PageDown -> {
+                            viewModel.dispatch(WorkspaceAction.RequestPageScroll(+1))
+                            return@onPreviewKeyEvent true
+                        }
+                    }
                 }
                 if (event.type == KeyEventType.KeyDown && (event.isCtrlPressed || event.isMetaPressed)) {
                     when (event.key) {

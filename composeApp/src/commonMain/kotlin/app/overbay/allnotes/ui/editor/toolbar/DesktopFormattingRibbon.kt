@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import app.overbay.allnotes.model.CalloutTone
 import app.overbay.allnotes.model.DocumentBlock
 import app.overbay.allnotes.ui.theme.AllNotesIcons
+import app.overbay.allnotes.ui.theme.AllNotesInkIcons
 import app.overbay.allnotes.ui.workspace.WorkspaceAction
 import app.overbay.allnotes.ui.workspace.WorkspaceUiState
 
@@ -140,6 +141,11 @@ fun DesktopFormattingRibbon(
             StudioTooltip(label = "Insert Table") {
                 IconButton(onClick = { onAction(WorkspaceAction.InsertTable(state.activeBlockId)) }, modifier = nonFocusableButton) {
                     Icon(AllNotesIcons.Table, contentDescription = "Insert Table", modifier = Modifier.size(18.dp))
+                }
+            }
+            StudioTooltip(label = "Insert Drawing / Sketch") {
+                IconButton(onClick = { onAction(WorkspaceAction.InsertDrawing(state.activeBlockId)) }, modifier = nonFocusableButton) {
+                    Icon(AllNotesInkIcons.Stylus, contentDescription = "Insert Drawing", modifier = Modifier.size(18.dp))
                 }
             }
             StudioTooltip(label = "Attach Image or File") {

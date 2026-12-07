@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.overbay.allnotes.ui.theme.AllNotesIcons
+import app.overbay.allnotes.ui.theme.AllNotesInkIcons
 import app.overbay.allnotes.ui.workspace.WorkspaceAction
 
 private data class BlockSheetOption(
@@ -119,8 +120,11 @@ internal fun BlockInsertBottomSheet(
             )
 
             BlockCategoryGrid(
-                title = "Media & Code",
+                title = "Media, Ink & Code",
                 options = listOf(
+                    BlockSheetOption("Drawing", "Stylus sketch canvas", AllNotesInkIcons.Stylus) {
+                        onAction(WorkspaceAction.InsertDrawing(afterBlockId))
+                    },
                     BlockSheetOption("Image or File", "Attach media", AllNotesIcons.Image) {
                         onDismiss()
                         onRequestMediaPicker()

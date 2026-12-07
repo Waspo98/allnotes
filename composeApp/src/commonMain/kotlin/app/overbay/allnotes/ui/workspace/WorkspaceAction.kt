@@ -2,6 +2,12 @@ package app.overbay.allnotes.ui.workspace
 
 import app.overbay.allnotes.model.CalloutTone
 import app.overbay.allnotes.model.DocumentBlock
+import app.overbay.allnotes.model.DrawingBackgroundStyle
+import app.overbay.allnotes.model.InkColorToken
+import app.overbay.allnotes.model.InkEraserMode
+import app.overbay.allnotes.model.InkPoint
+import app.overbay.allnotes.model.InkStroke
+import app.overbay.allnotes.model.InkToolId
 import app.overbay.allnotes.model.RichSpanKind
 import app.overbay.allnotes.model.SectionAccentKey
 import app.overbay.allnotes.model.ThemeMode
@@ -153,4 +159,45 @@ sealed interface WorkspaceAction {
     data class UpdateCalloutTitle(val blockId: String, val title: String) : WorkspaceAction
     data class UpdateCalloutTone(val blockId: String, val tone: CalloutTone) : WorkspaceAction
     data class UpdateCodeLanguage(val blockId: String, val language: String) : WorkspaceAction
+
+    // Stylus, Ink Drawing Blocks & Full-Page Annotations
+    data class InsertDrawing(val afterBlockId: String? = null) : WorkspaceAction
+    data class SelectInkTool(val tool: InkToolId) : WorkspaceAction
+    data class SelectInkColor(val color: InkColorToken) : WorkspaceAction
+    data class SetInkToolWidth(val tool: InkToolId, val widthDp: Float) : WorkspaceAction
+    data class SetInkEraserMode(val mode: InkEraserMode) : WorkspaceAction
+    data object ToggleAnnotationOverlay : WorkspaceAction
+    data class SetAnnotationOverlayActive(val active: Boolean) : WorkspaceAction
+    data object ToggleAnnotationsVisibility : WorkspaceAction
+    data class SetInkToolbarVisible(val visible: Boolean) : WorkspaceAction
+    data class SetActiveDrawingBlock(val blockId: String?) : WorkspaceAction
+    data class OpenFullScreenDrawing(val blockId: String) : WorkspaceAction
+    data object CloseFullScreenDrawing : WorkspaceAction
+    data class SetTempButtonEraser(val pressed: Boolean) : WorkspaceAction
+    data class AppendDrawingStroke(
+        val blockId: String,
+        val stroke: InkStroke,
+        val autoExpandToHeightDp: Float? = null
+    ) : WorkspaceAction
+    data class EraseDrawingStrokes(
+        val blockId: String,
+        val eraserPoints: List<InkPoint>,
+        val eraserRadiusDp: Float,
+        val contentWidthDp: Float
+    ) : WorkspaceAction
+    data class ResizeDrawingBlock(val blockId: String, val newHeightDp: Float) : WorkspaceAction
+    data class SetDrawingBackground(val blockId: String, val background: DrawingBackgroundStyle) : WorkspaceAction
+    data class ClearDrawingBlock(val blockId: String) : WorkspaceAction
+    data class AppendPageAnnotationStroke(val stroke: InkStroke) : WorkspaceAction
+    data class ErasePageAnnotations(
+        val eraserPoints: List<InkPoint>,
+        val eraserRadiusDp: Float,
+        val contentWidthDp: Float,
+        val anchorYOffsetDpById: Map<String, Float>
+    ) : WorkspaceAction
+    data object ClearPageAnnotations : WorkspaceAction
+    data class SetAutoShowInkToolbarOnPenDetach(val enabled: Boolean) : WorkspaceAction
+    data class RequestPageScroll(val direction: Int) : WorkspaceAction
+    data class ConsumePageScrollRequest(val token: Long) : WorkspaceAction
+    data class ConsumePageScrollDeltaRequest(val token: Long) : WorkspaceAction
 }

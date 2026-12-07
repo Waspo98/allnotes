@@ -14,6 +14,7 @@ import app.overbay.allnotes.model.ThemeMode
 import app.overbay.allnotes.model.WorkspaceSnapshot
 import app.overbay.allnotes.ui.editor.spans.FontColorOption
 import app.overbay.allnotes.ui.editor.spans.RichSpanEngine
+import app.overbay.allnotes.ui.ink.PlatformStylusBridge
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CoroutineDispatcher
@@ -59,8 +60,22 @@ class WorkspaceViewModel(
         }
     )
 
+    internal val inkController = WorkspaceInkController(
+        repository = repository,
+        editorCoordinator = editorCoordinator,
+        uiState = _uiState,
+        nextId = ::nextBlockId,
+        syncState = ::syncStateFromRepository,
+        scheduleAutoSync = ::scheduleAutoSyncIfEnabled
+    )
+
     init {
         scope.launch { repository.snapshot.collect { syncStateFromRepository(incomingSnapshot = it) } }
+        scope.launch {
+            PlatformStylusBridge.hardwareEvents.collect { event ->
+                inkController.handleHardwareEvent(event)
+            }
+        }
         scope.launch {
             repository.preferences.collect { prefs ->
                 _uiState.update {
@@ -522,7 +537,7 @@ class WorkspaceViewModel(
 
     fun toggleChecklistItem(blockId: String, itemId: String) {
         val page = _uiState.value.activePage ?: return
-        editorCoordinator.recordBeforeMutation(page.id, page.blocks)
+        editorCoordinator.recordBeforeMutation(page.id, page.blocks, page.annotations)
         repository.toggleChecklistItem(page.id, blockId, itemId)
         syncStateFromRepository()
         scheduleAutoSyncIfEnabled()
@@ -531,7 +546,7 @@ class WorkspaceViewModel(
     fun addChecklistItem(blockId: String, text: String) {
         val page = _uiState.value.activePage ?: return
         if (text.trim().isEmpty()) return
-        editorCoordinator.recordBeforeMutation(page.id, page.blocks)
+        editorCoordinator.recordBeforeMutation(page.id, page.blocks, page.annotations)
         repository.addChecklistItem(page.id, blockId, text)
         syncStateFromRepository()
         scheduleAutoSyncIfEnabled()

@@ -118,10 +118,10 @@ class RichSpanAndEditorControllerTest {
         controller.recordBeforeMutation("page-1", b1, coalesceTyping = true, activeBlockId = "p1", nowEpochMs = 1100L)
 
         val undone = controller.undo("page-1", b2)
-        assertEquals(b0, undone, "Coalesced typing burst should undo directly back to pre-burst state")
+        assertEquals(b0, undone?.blocks, "Coalesced typing burst should undo directly back to pre-burst state")
         assertFalse(controller.canUndo("page-1"))
         assertTrue(controller.canRedo("page-1"))
-        assertEquals(b2, controller.redo("page-1", b0))
+        assertEquals(b2, controller.redo("page-1", b0)?.blocks)
     }
 
     @Test

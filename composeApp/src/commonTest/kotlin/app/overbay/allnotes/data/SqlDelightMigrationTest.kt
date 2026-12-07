@@ -4,7 +4,13 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import app.overbay.allnotes.db.AllNotesDatabase
 import app.overbay.allnotes.model.DeletedEntity
 import app.overbay.allnotes.model.DocumentBlock
+import app.overbay.allnotes.model.DrawingBackgroundStyle
 import app.overbay.allnotes.model.EntityKind
+import app.overbay.allnotes.model.InkColorToken
+import app.overbay.allnotes.model.InkPoint
+import app.overbay.allnotes.model.InkPointCodec
+import app.overbay.allnotes.model.InkStroke
+import app.overbay.allnotes.model.InkToolId
 import app.overbay.allnotes.model.ThemeMode
 import app.overbay.allnotes.model.WorkspacePreferences
 import java.util.Properties
@@ -214,5 +220,53 @@ class SqlDelightMigrationTest {
         val loaded = store.loadPreferencesWithSyncMigration()
         assertTrue(loaded.showSectionGradient)
         assertTrue(loaded.useDynamicColor)
+        assertTrue(loaded.autoShowInkToolbarOnPenDetach)
+    }
+
+    @Test
+    fun migratingToSchemaV4PreservesPagesAndPersistsDrawingBlocksAndAnnotations() {
+        val properties = Properties().apply { put("foreign_keys", "on") }
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, properties)
+        AllNotesDatabase.Schema.create(driver)
+
+        val store = SqlDelightNoteStore(AllNotesDatabase(driver))
+        val drawingStroke = InkStroke(
+            id = "stk-mig",
+            tool = InkToolId.PENCIL,
+            color = InkColorToken.EMERALD,
+            widthDp = 3.2f,
+            packedPoints = InkPointCodec.encode(listOf(InkPoint(0.1f, 15f, 0.7f, 0.5f, 0.2f), InkPoint(0.8f, 95f, 0.9f, 0.8f, 0.3f)))
+        )
+        val pageAnnotation = InkStroke(
+            id = "ann-mig",
+            tool = InkToolId.HIGHLIGHTER,
+            color = InkColorToken.AMBER,
+            widthDp = 18f,
+            anchorBlockId = "blk-draw",
+            packedPoints = InkPointCodec.encode(listOf(InkPoint(0.2f, 12f), InkPoint(0.75f, 14f)))
+        )
+        val snap = app.overbay.allnotes.data.SampleWorkspaceFactory.createStarterSnapshot()
+        val firstPage = snap.pages.first().copy(
+            blocks = snap.pages.first().blocks + DocumentBlock.Drawing(
+                id = "blk-draw",
+                heightDp = 320f,
+                background = DrawingBackgroundStyle.DOTTED,
+                strokes = listOf(drawingStroke)
+            ),
+            annotations = listOf(pageAnnotation)
+        )
+        store.saveSnapshot(snap.copy(pages = listOf(firstPage) + snap.pages.drop(1)))
+
+        val reloaded = store.loadSnapshot()
+        assertNotNull(reloaded)
+        val reloadedPage = reloaded.pages.first { it.id == firstPage.id }
+        val reloadedDrawing = reloadedPage.blocks.filterIsInstance<DocumentBlock.Drawing>().single()
+        assertEquals(DrawingBackgroundStyle.DOTTED, reloadedDrawing.background)
+        assertEquals(320f, reloadedDrawing.heightDp)
+        assertEquals(1, reloadedDrawing.strokes.size)
+        assertEquals("stk-mig", reloadedDrawing.strokes.single().id)
+        assertEquals(1, reloadedPage.annotations.size)
+        assertEquals("ann-mig", reloadedPage.annotations.single().id)
+        assertEquals("blk-draw", reloadedPage.annotations.single().anchorBlockId)
     }
 }

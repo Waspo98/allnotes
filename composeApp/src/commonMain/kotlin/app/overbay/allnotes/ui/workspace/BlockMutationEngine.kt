@@ -26,6 +26,7 @@ object BlockMutationEngine {
         is DocumentBlock.Divider -> false
         is DocumentBlock.Attachment -> block.fileName.lowercase().contains(query) ||
             block.caption.lowercase().contains(query)
+        is DocumentBlock.Drawing -> block.caption.lowercase().contains(query)
     }
 
     fun insertBlock(
@@ -437,6 +438,7 @@ object BlockMutationEngine {
             SlashCommandKind.TABLE -> if (text.isBlank()) defaultTable(blockId) else null
             SlashCommandKind.DIVIDER -> if (text.isBlank()) DocumentBlock.Divider(blockId) else null
             SlashCommandKind.ATTACHMENT -> null
+            SlashCommandKind.DRAWING -> if (text.isBlank()) DocumentBlock.Drawing(id = blockId) else null
         }
     }
 
@@ -448,6 +450,6 @@ object BlockMutationEngine {
         is DocumentBlock.BulletList -> block.items.joinToString("\n")
         is DocumentBlock.Checklist -> block.items.joinToString("\n") { it.text }
         is DocumentBlock.Divider -> ""
-        is DocumentBlock.Table, is DocumentBlock.Attachment -> null
+        is DocumentBlock.Table, is DocumentBlock.Attachment, is DocumentBlock.Drawing -> null
     }
 }

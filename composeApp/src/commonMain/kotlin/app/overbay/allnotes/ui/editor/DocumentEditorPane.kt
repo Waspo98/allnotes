@@ -5,6 +5,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +60,7 @@ import app.overbay.allnotes.ui.editor.toolbar.BlockInsertBottomSheet
 import app.overbay.allnotes.ui.editor.toolbar.DesktopFormattingRibbon
 import app.overbay.allnotes.ui.editor.toolbar.MobileAccessoryMenuOverlay
 import app.overbay.allnotes.ui.editor.toolbar.MobileKeyboardAccessoryBar
+import app.overbay.allnotes.ui.ink.PageAnnotationOverlay
 import app.overbay.allnotes.ui.media.rememberPlatformAttachmentPicker
 import app.overbay.allnotes.ui.theme.AllNotesMotion
 import app.overbay.allnotes.ui.theme.accentColor
@@ -227,97 +230,125 @@ fun DocumentEditorPane(
                                 }
                             }
 
+                            LaunchedEffect(state.pageScrollRequest?.token) {
+                                val req = state.pageScrollRequest ?: return@LaunchedEffect
+                                val viewportH = (listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset)
+                                    .toFloat().coerceAtLeast(320f)
+                                listState.animateScrollBy(req.direction * viewportH * 0.85f)
+                                onAction(WorkspaceAction.ConsumePageScrollRequest(req.token))
+                            }
+
+                            LaunchedEffect(state.pageScrollDeltaRequest?.token) {
+                                val req = state.pageScrollDeltaRequest ?: return@LaunchedEffect
+                                listState.scrollBy(req.deltaPx)
+                                onAction(WorkspaceAction.ConsumePageScrollDeltaRequest(req.token))
+                            }
+
                             val isBlankPage = isBlankPageBody(renderedPage.blocks)
-                            CompositionLocalProvider(LocalEditorStructureRevision provides state.structureRevision) {
-                                LazyColumn(
-                                    state = listState,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .nestedScroll(readingScrollConnection)
-                                        .drawBehind {
-                                            if (sectionAmbientWash.alpha > 0f) {
-                                                val washHeight = 112.dp.toPx().coerceAtMost(size.height)
-                                                drawRect(
-                                                    brush = Brush.verticalGradient(
-                                                        colors = listOf(sectionAmbientWash, Color.Transparent),
-                                                        startY = 0f,
-                                                        endY = washHeight
-                                                    ),
-                                                    size = Size(size.width, washHeight)
-                                                )
+                            val annotating = state.inkState.isAnnotationOverlayActive
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                CompositionLocalProvider(LocalEditorStructureRevision provides state.structureRevision) {
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .nestedScroll(readingScrollConnection)
+                                            .drawBehind {
+                                                if (sectionAmbientWash.alpha > 0f) {
+                                                    val washHeight = 112.dp.toPx().coerceAtMost(size.height)
+                                                    drawRect(
+                                                        brush = Brush.verticalGradient(
+                                                            colors = listOf(sectionAmbientWash, Color.Transparent),
+                                                            startY = 0f,
+                                                            endY = washHeight
+                                                        ),
+                                                        size = Size(size.width, washHeight)
+                                                    )
+                                                }
                                             }
-                                        }
-                                        .then(
-                                            if (isCompactMobile) Modifier else Modifier.navigationBarsPadding().imePadding()
-                                        )
-                                        .tapBlankCanvasToFocus(
-                                            listState = listState,
-                                            pageId = renderedPage.id,
-                                            blocks = renderedPage.blocks,
-                                            onFocusTrailingBody = {
-                                                onAction(WorkspaceAction.FocusOrAppendTrailingParagraph)
+                                            .then(
+                                                if (isCompactMobile) Modifier else Modifier.navigationBarsPadding().imePadding()
+                                            )
+                                            .then(
+                                                if (annotating) Modifier else Modifier.tapBlankCanvasToFocus(
+                                                    listState = listState,
+                                                    pageId = renderedPage.id,
+                                                    blocks = renderedPage.blocks,
+                                                    onFocusTrailingBody = {
+                                                        onAction(WorkspaceAction.FocusOrAppendTrailingParagraph)
+                                                    }
+                                                )
+                                            ),
+                                        contentPadding = PaddingValues(
+                                            start = if (isCompactMobile) 22.dp else 52.dp,
+                                            end = if (isCompactMobile) 22.dp else 52.dp,
+                                            top = if (isCompactMobile) 4.dp else 36.dp,
+                                            bottom = when {
+                                                isCompactMobile && imeVisible -> 20.dp
+                                                isCompactMobile -> navBarBottomDp + 88.dp
+                                                else -> 104.dp
                                             }
                                         ),
-                                    contentPadding = PaddingValues(
-                                        start = if (isCompactMobile) 22.dp else 52.dp,
-                                        end = if (isCompactMobile) 22.dp else 52.dp,
-                                        top = if (isCompactMobile) 4.dp else 36.dp,
-                                        bottom = when {
-                                            isCompactMobile && imeVisible -> 20.dp
-                                            isCompactMobile -> navBarBottomDp + 88.dp
-                                            else -> 104.dp
-                                        }
-                                    ),
-                                    verticalArrangement = Arrangement.spacedBy(if (isCompactMobile) 10.dp else 12.dp)
-                                ) {
-                                    item(key = pageHeaderItemKey(renderedPage.id), contentType = "page-header") {
-                                        DocumentPageHeader(
-                                            titleHolder = titleHolder,
-                                            updatedAtEpochMs = renderedPage.updatedAtEpochMs,
-                                            wordCount = state.wordCount,
-                                            readingTimeMinutes = state.readingTimeMinutes,
-                                            accentColor = sectionAccent,
-                                            isCompactMobile = isCompactMobile,
-                                            titleFocusToken = state.titleFocusRequestToken,
-                                            onTitleFocusConsumed = { tok -> onAction(WorkspaceAction.ConsumeTitleFocusRequest(tok)) },
-                                            onTitleChange = { onAction(WorkspaceAction.UpdateActivePageTitle(it)) },
-                                            onTitleEnter = { onAction(WorkspaceAction.FocusOrAppendTrailingParagraph) }
-                                        )
-                                    }
-
-                                    items(
-                                        items = renderedPage.blocks,
-                                        key = { it.id },
-                                        contentType = { it::class.simpleName }
-                                    ) { block ->
-                                        val isBlockActive = block.id == state.activeBlockId
-                                        val blockFocusRequest = state.focusRequest?.takeIf { it.blockId == block.id }
-                                        DocumentBlockView(
-                                            block = block,
-                                            isActive = isBlockActive,
-                                            isCompactMobile = isCompactMobile,
-                                            activeCursorOffset = if (isBlockActive) state.selectionEnd else 0,
-                                            searchQuery = state.searchQuery,
-                                            focusRequest = blockFocusRequest,
-                                            onRequestMediaPicker = requestMediaPicker,
-                                            onAction = onAction,
-                                            showUnfocusedPlaceholder = isBlankPage,
-                                            modifier = Modifier.animateItem(
-                                                fadeInSpec = AllNotesMotion.effectsFast(),
-                                                fadeOutSpec = AllNotesMotion.effectsFast(),
-                                                placementSpec = AllNotesMotion.spatialFast()
+                                        verticalArrangement = Arrangement.spacedBy(if (isCompactMobile) 10.dp else 12.dp)
+                                    ) {
+                                        item(key = pageHeaderItemKey(renderedPage.id), contentType = "page-header") {
+                                            DocumentPageHeader(
+                                                titleHolder = titleHolder,
+                                                updatedAtEpochMs = renderedPage.updatedAtEpochMs,
+                                                wordCount = state.wordCount,
+                                                readingTimeMinutes = state.readingTimeMinutes,
+                                                accentColor = sectionAccent,
+                                                isCompactMobile = isCompactMobile,
+                                                titleFocusToken = state.titleFocusRequestToken,
+                                                onTitleFocusConsumed = { tok -> onAction(WorkspaceAction.ConsumeTitleFocusRequest(tok)) },
+                                                onTitleChange = { onAction(WorkspaceAction.UpdateActivePageTitle(it)) },
+                                                onTitleEnter = { onAction(WorkspaceAction.FocusOrAppendTrailingParagraph) }
                                             )
-                                        )
-                                    }
+                                        }
 
-                                    item(key = trailingCanvasItemKey(renderedPage.id), contentType = "trailing-canvas") {
-                                        Spacer(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(if (isCompactMobile) 72.dp else 140.dp)
-                                        )
+                                        items(
+                                            items = renderedPage.blocks,
+                                            key = { it.id },
+                                            contentType = { it::class.simpleName }
+                                        ) { block ->
+                                            val isBlockActive = block.id == state.activeBlockId
+                                            val blockFocusRequest = state.focusRequest?.takeIf { it.blockId == block.id }
+                                            DocumentBlockView(
+                                                block = block,
+                                                isActive = isBlockActive,
+                                                isCompactMobile = isCompactMobile,
+                                                activeCursorOffset = if (isBlockActive) state.selectionEnd else 0,
+                                                searchQuery = state.searchQuery,
+                                                focusRequest = blockFocusRequest,
+                                                onRequestMediaPicker = requestMediaPicker,
+                                                onAction = onAction,
+                                                showUnfocusedPlaceholder = isBlankPage,
+                                                inkState = state.inkState,
+                                                modifier = Modifier.animateItem(
+                                                    fadeInSpec = AllNotesMotion.effectsFast(),
+                                                    fadeOutSpec = AllNotesMotion.effectsFast(),
+                                                    placementSpec = AllNotesMotion.spatialFast()
+                                                )
+                                            )
+                                        }
+
+                                        item(key = trailingCanvasItemKey(renderedPage.id), contentType = "trailing-canvas") {
+                                            Spacer(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(if (isCompactMobile) 72.dp else 140.dp)
+                                            )
+                                        }
                                     }
                                 }
+
+                                PageAnnotationOverlay(
+                                    page = renderedPage,
+                                    listState = listState,
+                                    inkState = state.inkState,
+                                    onAction = onAction,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                             }
                         }
                     }
@@ -350,7 +381,7 @@ fun DocumentEditorPane(
                 onAction = onAction
             )
 
-            if (!isCompactMobile && state.activeSection != null) {
+            if (!isCompactMobile && state.activeSection != null && !state.inkState.isInkToolbarVisible) {
                 DesktopBottomPageBar(
                     state = state,
                     onAction = onAction,
@@ -363,13 +394,18 @@ fun DocumentEditorPane(
                 )
             }
 
-            if (isCompactMobile && page != null && !imeVisible) {
+            if (isCompactMobile && page != null && !imeVisible && !state.inkState.isInkToolbarVisible) {
                 MobileEditorChromeOverlay(
                     state = state,
                     readingPillHidden = readingPillHidden,
                     onAction = onAction
                 )
             }
+
+            EditorInkChromeOverlay(
+                state = state,
+                onAction = onAction
+            )
 
             if (state.isBlockInsertSheetOpen && page != null) {
                 BlockInsertBottomSheet(

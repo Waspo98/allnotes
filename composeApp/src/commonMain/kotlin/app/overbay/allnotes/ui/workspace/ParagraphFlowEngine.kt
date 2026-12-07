@@ -414,6 +414,7 @@ object ParagraphFlowEngine {
         } else null
         is DocumentBlock.Divider,
         is DocumentBlock.Table,
-        is DocumentBlock.Attachment -> null
+        is DocumentBlock.Attachment,
+        is DocumentBlock.Drawing -> null
     }
 }

@@ -86,6 +86,9 @@ internal fun PageHierarchyItem(
                     ?: block.items.firstOrNull { it.text.isNotBlank() }?.text
                 is DocumentBlock.BulletList -> block.items.firstOrNull { it.isNotBlank() }
                 is DocumentBlock.Attachment -> block.caption.ifBlank { block.fileName }.takeIf { it.isNotBlank() }
+                is DocumentBlock.Drawing -> block.caption.ifBlank {
+                    if (block.strokes.isNotEmpty()) "Sketch · ${block.strokes.size} strokes" else null
+                }
                 is DocumentBlock.Divider -> null
                 else -> null
             }

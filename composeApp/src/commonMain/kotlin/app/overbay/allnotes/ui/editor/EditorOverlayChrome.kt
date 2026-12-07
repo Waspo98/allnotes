@@ -35,6 +35,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.overbay.allnotes.model.DocumentBlock
 import app.overbay.allnotes.ui.editor.toolbar.MobileReadingPill
+import app.overbay.allnotes.ui.ink.FullScreenDrawingDialog
+import app.overbay.allnotes.ui.ink.InkFloatingToolbar
 import app.overbay.allnotes.ui.theme.AllNotesIcons
 import app.overbay.allnotes.ui.theme.AllNotesMotion
 import app.overbay.allnotes.ui.workspace.WorkspaceAction
@@ -110,12 +112,16 @@ internal fun BoxScope.MobileEditorChromeOverlay(
 ) {
     val activeBlock = state.activeBlock
     val showBlockActions by produceState(
-        initialValue = activeBlock is DocumentBlock.Divider || activeBlock is DocumentBlock.Attachment,
+        initialValue = activeBlock is DocumentBlock.Divider ||
+            activeBlock is DocumentBlock.Attachment ||
+            activeBlock is DocumentBlock.Drawing,
         key1 = activeBlock?.id
     ) {
         when {
             activeBlock == null -> value = false
-            activeBlock is DocumentBlock.Divider || activeBlock is DocumentBlock.Attachment -> value = true
+            activeBlock is DocumentBlock.Divider ||
+                activeBlock is DocumentBlock.Attachment ||
+                activeBlock is DocumentBlock.Drawing -> value = true
             else -> {
                 value = false
                 delay(160L)
@@ -147,6 +153,48 @@ internal fun BoxScope.MobileEditorChromeOverlay(
                 modifier = Modifier.widthIn(max = 460.dp)
             )
         }
+    }
+}
+
+@Composable
+internal fun BoxScope.EditorInkChromeOverlay(
+    state: WorkspaceUiState,
+    onAction: (WorkspaceAction) -> Unit
+) {
+    val page = state.activePage ?: return
+    val inkState = state.inkState
+    val fullScreenBlock = inkState.fullScreenDrawingBlockId?.let { id ->
+        page.blocks.firstOrNull { it.id == id } as? DocumentBlock.Drawing
+    }
+    if (fullScreenBlock != null) {
+        FullScreenDrawingDialog(
+            block = fullScreenBlock,
+            inkState = inkState,
+            canUndo = state.canUndo,
+            canRedo = state.canRedo,
+            onAction = onAction
+        )
+    }
+
+    AnimatedVisibility(
+        visible = inkState.isInkToolbarVisible && fullScreenBlock == null,
+        enter = fadeIn(AllNotesMotion.effectsFast()) + slideInVertically(AllNotesMotion.spatialFast()) { it },
+        exit = fadeOut(AllNotesMotion.effectsFast()) + slideOutVertically(AllNotesMotion.spatialFast()) { it },
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        InkFloatingToolbar(
+            inkState = inkState,
+            canUndo = state.canUndo,
+            canRedo = state.canRedo,
+            showAnnotationControls = inkState.isAnnotationOverlayActive,
+            hasAnnotations = page.annotations.isNotEmpty(),
+            onAction = onAction,
+            onDone = { onAction(WorkspaceAction.SetInkToolbarVisible(false)) }
+        )
     }
 }
 

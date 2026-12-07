@@ -110,6 +110,7 @@ private fun ReadingBlockActionsStrip(
         is DocumentBlock.Table -> "Table"
         is DocumentBlock.Divider -> "Divider"
         is DocumentBlock.Attachment -> "Attachment"
+        is DocumentBlock.Drawing -> "Drawing"
         else -> null
     }
 

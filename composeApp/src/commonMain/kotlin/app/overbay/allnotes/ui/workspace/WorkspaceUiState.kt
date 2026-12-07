@@ -9,6 +9,17 @@ import app.overbay.allnotes.model.Notebook
 import app.overbay.allnotes.model.SectionAccentKey
 import app.overbay.allnotes.model.WorkspacePreferences
 import app.overbay.allnotes.model.WorkspaceSnapshot
+import app.overbay.allnotes.ui.ink.InkToolState
+
+data class PageScrollRequest(
+    val direction: Int,
+    val token: Long
+)
+
+data class PageScrollDeltaRequest(
+    val deltaPx: Float,
+    val token: Long
+)
 
 data class EditorFocusRequest(
     val blockId: String,
@@ -84,7 +95,10 @@ data class WorkspaceUiState(
     val searchFocusRequestToken: Long = 0L,
     val titleFocusRequestToken: Long = 0L,
     val previewAttachment: DocumentBlock.Attachment? = null,
-    val pendingDeletePageId: String? = null
+    val pendingDeletePageId: String? = null,
+    val inkState: InkToolState = InkToolState(),
+    val pageScrollRequest: PageScrollRequest? = null,
+    val pageScrollDeltaRequest: PageScrollDeltaRequest? = null
 ) {
     val activeNotebook: Notebook? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         notebooks.firstOrNull { it.id == selectedNotebookId } ?: notebooks.firstOrNull()
@@ -235,6 +249,7 @@ internal object PageWordCounter {
                 is DocumentBlock.CodeSnippet -> wordsIn(block.code)
                 is DocumentBlock.Divider -> 0
                 is DocumentBlock.Attachment -> wordsIn(block.caption)
+                is DocumentBlock.Drawing -> wordsIn(block.caption)
             }
         }
         return total
@@ -294,6 +309,7 @@ internal object PageSnippetExtractor {
         is DocumentBlock.Divider -> null
         is DocumentBlock.Attachment -> block.caption.takeIf { it.lowercase().contains(q) }
             ?: block.fileName.takeIf { it.lowercase().contains(q) }
+        is DocumentBlock.Drawing -> block.caption.takeIf { it.lowercase().contains(q) }
     }
 }
 
@@ -379,6 +395,15 @@ internal object HierarchySelectionResolver {
             selectedPageId = pageId,
             activeBlockId = retainedActiveBlockId,
             mobileAccessoryMenu = if (retainedActiveBlockId == null) MobileAccessoryMenu.NONE else current.mobileAccessoryMenu,
+            inkState = if (pageChanged) {
+                current.inkState.copy(
+                    activeDrawingBlockId = null,
+                    fullScreenDrawingBlockId = null,
+                    isTempButtonEraserActive = false
+                )
+            } else {
+                current.inkState
+            },
             revision = maxOf(effectiveSnap.revision, current.revision)
         )
     }

@@ -82,6 +82,10 @@ object MarkdownCodec {
                         append('[').append(label).append("](attachment:").append(block.fileName).append(')')
                     }
                 }
+                is DocumentBlock.Drawing -> {
+                    val label = block.caption.ifBlank { "Sketch (${block.strokes.size} strokes)" }
+                    append("[").append(label).append("]")
+                }
             }
             if (idx < page.blocks.lastIndex) {
                 append("\n\n")

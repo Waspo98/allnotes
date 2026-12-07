@@ -1,11 +1,13 @@
 package app.overbay.allnotes.ui.editor
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -16,11 +18,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import app.overbay.allnotes.ui.editor.toolbar.StudioTooltip
 import app.overbay.allnotes.ui.theme.AllNotesIcons
+import app.overbay.allnotes.ui.theme.AllNotesInkIcons
 import app.overbay.allnotes.ui.workspace.ActiveDialog
 import app.overbay.allnotes.ui.workspace.WorkspaceAction
 import app.overbay.allnotes.ui.workspace.WorkspaceUiState
@@ -91,6 +95,30 @@ internal fun EditorTopBar(
             horizontalArrangement = Arrangement.spacedBy(if (isCompactMobile) 0.dp else 2.dp)
         ) {
             if (page != null) {
+                val annotating = state.inkState.isAnnotationOverlayActive
+                StudioTooltip(
+                    label = if (annotating) "Finish annotating" else "Annotate page with stylus",
+                    enabled = showTooltips
+                ) {
+                    IconButton(
+                        onClick = { onAction(WorkspaceAction.ToggleAnnotationOverlay) },
+                        modifier = Modifier
+                            .size(buttonSize)
+                            .clip(CircleShape)
+                            .background(
+                                if (annotating) MaterialTheme.colorScheme.primaryContainer
+                                else androidx.compose.ui.graphics.Color.Transparent
+                            )
+                    ) {
+                        Icon(
+                            AllNotesInkIcons.Stylus,
+                            contentDescription = if (annotating) "Stop annotating" else "Annotate page",
+                            tint = if (annotating) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
                 StudioTooltip(label = "Undo  ·  Ctrl+Z", enabled = showTooltips) {
                     IconButton(
                         onClick = { onAction(WorkspaceAction.Undo) },

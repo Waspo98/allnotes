@@ -194,6 +194,7 @@ internal object EditorMarkdownTriggers {
         SlashCommandKind.CALLOUT -> DocumentBlock.Callout(id = blockId, title = "Key Point", text = "", tone = CalloutTone.TIP)
         SlashCommandKind.CODE -> DocumentBlock.CodeSnippet(id = blockId, language = "kotlin", code = "")
         SlashCommandKind.DIVIDER -> DocumentBlock.Divider(id = blockId)
+        SlashCommandKind.DRAWING -> DocumentBlock.Drawing(id = blockId)
     }
 
     fun removeRangePreservingSpans(

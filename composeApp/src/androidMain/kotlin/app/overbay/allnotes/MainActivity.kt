@@ -6,6 +6,8 @@ import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -20,12 +22,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.overbay.allnotes.data.AndroidStoragePaths
+import app.overbay.allnotes.ui.ink.PlatformStylusBridge
+import app.overbay.allnotes.ui.ink.Stylo2BroadcastReceiver
 import app.overbay.allnotes.ui.theme.AllNotesTheme
 import app.overbay.allnotes.ui.workspace.WorkspaceAction
 import app.overbay.allnotes.ui.workspace.WorkspaceViewModel
 import java.io.File
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
+
+    private val stylo2Receiver = Stylo2BroadcastReceiver()
+    private var stylo2ReceiverRegistered = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,6 +42,7 @@ class MainActivity : ComponentActivity() {
         AndroidStoragePaths.driverFactory = {
             app.overbay.allnotes.data.DatabaseDriverFactory.createAndroidDriver(appCtx)
         }
+        PlatformStylusBridge.init(appCtx)
         installCrashLogger(appCtx.filesDir)
         registerDynamicShortcuts(appCtx)
         enableEdgeToEdge()
@@ -77,9 +86,53 @@ class MainActivity : ComponentActivity() {
         retainedViewModel?.let { handleLaunchIntent(intent, it) }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (!stylo2ReceiverRegistered) {
+            stylo2Receiver.register(this)
+            stylo2ReceiverRegistered = true
+        }
+    }
+
     override fun onStop() {
+        if (stylo2ReceiverRegistered) {
+            stylo2Receiver.unregister(this)
+            stylo2ReceiverRegistered = false
+        }
         retainedViewModel?.flushPendingWrites()
         super.onStop()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_PAGE_UP -> {
+                    PlatformStylusBridge.emitPageScroll(direction = -1)
+                    return true
+                }
+                KeyEvent.KEYCODE_PAGE_DOWN -> {
+                    PlatformStylusBridge.emitPageScroll(direction = +1)
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_BUTTON_PRESS ||
+            ev.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE
+        ) {
+            val pressed = (ev.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
+            PlatformStylusBridge.emitPrimaryButtonChanged(pressed)
+        } else if (ev.actionMasked == MotionEvent.ACTION_SCROLL) {
+            val vScroll = ev.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            if (abs(vScroll) > 0.001f) {
+                PlatformStylusBridge.emitVerticalScrollDelta(-vScroll * 64f * resources.displayMetrics.density)
+                return true
+            }
+        }
+        return super.dispatchGenericMotionEvent(ev)
     }
 
     private fun handleLaunchIntent(intent: Intent?, vm: WorkspaceViewModel) {

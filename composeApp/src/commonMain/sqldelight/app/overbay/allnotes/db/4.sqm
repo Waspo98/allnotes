@@ -1,0 +1,1 @@
+ALTER TABLE note_page ADD COLUMN annotations_json TEXT NOT NULL DEFAULT '[]';

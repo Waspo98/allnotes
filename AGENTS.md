@@ -25,7 +25,7 @@ This repo lives inside the `C:\Docker` workspace as both a multiplatform **app p
     - Never implement an infinite 2D horizontal/vertical panning canvas.
     - **On Mobile:** Pages flow vertically and always fit the single-screen viewport width cleanly, scaling and reflowing text, tables, checklists, and media without horizontal scrolling thrash.
     - **On Tablet, Windows Desktop & Web:** The layout transforms into a Word-like document workspace with a collapsible hierarchy sidebar (Notebooks / Sections / Pages) alongside a centered, bounded document page and a rich formatting toolbar.
-  - **Typing & Rich Blocks Only (No Freehand Stylus Inking):** Focus exclusively on high-precision keyboard and touch rich editing: headings, rich text spans (bold, italic, underline, strikethrough, highlight, semantic text colors), interactive checklists, bulleted/numbered lists, responsive tables, code blocks, callouts, and image/file attachments. Do not add freehand stylus/ink canvas engines.
+  - **Rich Blocks + Bounded Stylus Ink:** Supports high-precision keyboard/touch rich editing (headings, rich text spans, interactive checklists, bulleted/numbered lists, responsive tables, code blocks, callouts, attachments) alongside bounded inline `DocumentBlock.Drawing` sketch blocks and a toggleable block-anchored full-page annotation overlay powered by Android `CanvasFrontBufferedRenderer` + `MotionEventPredictor` and a shared KMP stroke engine across Android, Desktop, and Web (preserving zero horizontal 2D canvas panning).
 - **Local-First Architecture (CRITICAL):**
   - The local database (SQLDelight) is the single source of truth on every client. Hierarchy navigation, page opening, rich text editing, and full-text search must execute with zero network latency against local storage.
   - Self-hosted synchronization runs asynchronously in the background behind a clean `SyncProvider` / repository boundary. Never call network APIs directly from Compose UI or ViewModels.
@@ -161,5 +161,5 @@ This repo lives inside the `C:\Docker` workspace as both a multiplatform **app p
     1. Keep Docker config (`docker-compose.yml`, `Dockerfile`, `./data`) self-contained inside `C:\Docker\AllNotes` with secrets in `.env`.
     2. Join external Docker network `web_proxy` and route ingress via Cloudflare Tunnel (`notes.overbay.app`).
     3. Integrate authentication with Authentik (`login.overbay.app`) using native OIDC (`Overbay.app` branding).
-    4. Update `C:\Docker\Server_info.md` and register server database/attachment backups in `C:\Scripts\DailyBackup.ps1`.
+    4. Update `C:\Docker\Server_info.md` and register server database/attachment backups in `C:\Scripts\WeeklyBackup.ps1`.
     5. Never expose ports, modify Cloudflare/Authentik, or deploy containers without Neal's explicit approval.

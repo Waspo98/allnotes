@@ -51,7 +51,8 @@ data class WorkspacePreferences(
     val syncAuthToken: String = "",
     val autoSyncOnEdit: Boolean = true,
     val lastSyncedEpochMs: Long = 0L,
-    val syncDefaultsMigrated: Boolean = false
+    val syncDefaultsMigrated: Boolean = false,
+    val autoShowInkToolbarOnPenDetach: Boolean = true
 )
 
 @Serializable
@@ -219,6 +220,16 @@ sealed interface DocumentBlock {
         val caption: String = "",
         val dataBase64: String = ""
     ) : DocumentBlock
+
+    @Serializable
+    @SerialName("drawing")
+    data class Drawing(
+        override val id: String,
+        val heightDp: Float = 260f,
+        val background: DrawingBackgroundStyle = DrawingBackgroundStyle.BLANK,
+        val strokes: List<InkStroke> = emptyList(),
+        val caption: String = ""
+    ) : DocumentBlock
 }
 
 @Serializable
@@ -228,6 +239,7 @@ data class NotePage(
     val parentPageId: String? = null,
     val title: String,
     val blocks: List<DocumentBlock> = emptyList(),
+    val annotations: List<InkStroke> = emptyList(),
     val isPinned: Boolean = false,
     val updatedAtEpochMs: Long = 0L
 )

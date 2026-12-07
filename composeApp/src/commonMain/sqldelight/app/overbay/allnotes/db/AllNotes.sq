@@ -27,6 +27,7 @@ CREATE TABLE note_page (
     parent_page_id TEXT,
     title TEXT NOT NULL,
     blocks_json TEXT NOT NULL,
+    annotations_json TEXT NOT NULL DEFAULT '[]',
     is_pinned INTEGER NOT NULL DEFAULT 0,
     updated_at_epoch_ms INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (section_id) REFERENCES note_section(id) ON DELETE CASCADE,
@@ -186,6 +187,7 @@ INSERT INTO note_page (
     parent_page_id,
     title,
     blocks_json,
+    annotations_json,
     is_pinned,
     updated_at_epoch_ms
 ) VALUES (
@@ -194,6 +196,7 @@ INSERT INTO note_page (
     :parentPageId,
     :title,
     :blocksJson,
+    :annotationsJson,
     :isPinned,
     :updatedAtEpochMs
 )
@@ -202,6 +205,7 @@ ON CONFLICT(id) DO UPDATE SET
     parent_page_id = excluded.parent_page_id,
     title = excluded.title,
     blocks_json = excluded.blocks_json,
+    annotations_json = excluded.annotations_json,
     is_pinned = excluded.is_pinned,
     updated_at_epoch_ms = excluded.updated_at_epoch_ms;
 

@@ -1,0 +1,202 @@
+package app.overbay.allnotes.ui.ink
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import app.overbay.allnotes.model.InkColorToken
+import app.overbay.allnotes.model.InkPoint
+import app.overbay.allnotes.model.InkToolId
+
+/**
+ * Shared Compose pointer-input ink capture surface used on Windows Desktop and Web (WasmJS).
+ * Supports mouse, trackpad, and Windows/Web pen (including pressure & eraser tip), plus a live
+ * hover cursor ring and identical [InkBrushRenderer] wet rendering.
+ */
+@Composable
+internal fun ComposePointerInkSurface(
+    inkState: InkToolState,
+    isDarkTheme: Boolean,
+    contentWidthDp: Float,
+    stylusOnly: Boolean,
+    onStrokeStarted: () -> Unit,
+    onStrokeCommitted: (
+        points: List<InkPoint>,
+        tool: InkToolId,
+        color: InkColorToken,
+        widthDp: Float,
+        startYDp: Float
+    ) -> Unit,
+    onEraseCommitted: (
+        eraserPoints: List<InkPoint>,
+        eraserRadiusDp: Float
+    ) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current.density
+    val latestInkState by rememberUpdatedState(inkState)
+    val latestOnStarted by rememberUpdatedState(onStrokeStarted)
+    val latestOnStrokeCommitted by rememberUpdatedState(onStrokeCommitted)
+    val latestOnEraseCommitted by rememberUpdatedState(onEraseCommitted)
+
+    var surfaceWidthPx by remember { mutableIntStateOf(1) }
+    val livePoints = remember { mutableListOf<InkPoint>() }
+    var liveVersion by remember { mutableIntStateOf(0) }
+    var activeStrokeTool by remember { mutableStateOf(InkToolId.PEN) }
+    var activeStrokeColor by remember { mutableStateOf(InkColorToken.AUTO_INK) }
+    var activeStrokeWidthDp by remember { mutableStateOf(InkToolId.PEN.defaultWidthDp) }
+    var hoverOffset by remember { mutableStateOf<Offset?>(null) }
+
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { surfaceWidthPx = it.width.coerceAtLeast(1) }
+            .pointerInput(stylusOnly, density) {
+                awaitPointerEventScope {
+                    var activePointerId: Long? = null
+                    var startYDp = 0f
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull() ?: continue
+                        val ptrType = change.type
+                        val isStylusOrEraser = ptrType == PointerType.Stylus || ptrType == PointerType.Eraser
+                        if (stylusOnly && ptrType == PointerType.Touch) {
+                            continue
+                        }
+
+                        when (event.type) {
+                            PointerEventType.Enter, PointerEventType.Move -> {
+                                if (activePointerId == null && !change.pressed) {
+                                    hoverOffset = change.position
+                                } else if (activePointerId != null) {
+                                    val tracked = event.changes.firstOrNull { it.id.value == activePointerId } ?: continue
+                                    if (tracked.pressed) {
+                                        val w = surfaceWidthPx.toFloat().coerceAtLeast(1f)
+                                        val historical = tracked.historical
+                                        for (h in historical) {
+                                            livePoints.add(
+                                                InkPoint(
+                                                    x = (h.position.x / w).coerceIn(-0.1f, 1.1f),
+                                                    y = h.position.y / density,
+                                                    pressure = tracked.pressure.takeIf { it > 0f } ?: 0.55f
+                                                )
+                                            )
+                                        }
+                                        livePoints.add(
+                                            InkPoint(
+                                                x = (tracked.position.x / w).coerceIn(-0.1f, 1.1f),
+                                                y = tracked.position.y / density,
+                                                pressure = tracked.pressure.takeIf { it > 0f } ?: 0.55f
+                                            )
+                                        )
+                                        tracked.consume()
+                                        hoverOffset = tracked.position
+                                        liveVersion++
+                                    }
+                                }
+                            }
+                            PointerEventType.Exit -> {
+                                hoverOffset = null
+                            }
+                            PointerEventType.Press -> {
+                                if (activePointerId == null) {
+                                    val state = latestInkState
+                                    val tool = if (ptrType == PointerType.Eraser) InkToolId.ERASER else state.effectiveTool
+                                    activePointerId = change.id.value
+                                    activeStrokeTool = tool
+                                    activeStrokeColor = state.activeColor
+                                    activeStrokeWidthDp = state.widthDpFor(tool)
+                                    val w = surfaceWidthPx.toFloat().coerceAtLeast(1f)
+                                    val firstPt = InkPoint(
+                                        x = (change.position.x / w).coerceIn(-0.1f, 1.1f),
+                                        y = change.position.y / density,
+                                        pressure = change.pressure.takeIf { it > 0f } ?: if (isStylusOrEraser) 0.5f else 0.6f
+                                    )
+                                    startYDp = firstPt.y
+                                    livePoints.clear()
+                                    livePoints.add(firstPt)
+                                    hoverOffset = change.position
+                                    change.consume()
+                                    liveVersion++
+                                    latestOnStarted()
+                                }
+                            }
+                            PointerEventType.Release -> {
+                                val tracked = event.changes.firstOrNull { it.id.value == activePointerId }
+                                if (tracked != null) {
+                                    val committed = livePoints.toList()
+                                    val tool = activeStrokeTool
+                                    val color = activeStrokeColor
+                                    val widthDp = activeStrokeWidthDp
+                                    livePoints.clear()
+                                    activePointerId = null
+                                    tracked.consume()
+                                    liveVersion++
+                                    if (committed.isNotEmpty()) {
+                                        if (tool.isEraser) {
+                                            latestOnEraseCommitted(committed, widthDp * 0.55f)
+                                        } else {
+                                            latestOnStrokeCommitted(committed, tool, color, widthDp, startYDp)
+                                        }
+                                    }
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+    ) {
+        // Read liveVersion so Compose redraws on each pointer sample
+        if (liveVersion >= 0 && livePoints.isNotEmpty()) {
+            if (activeStrokeTool.isEraser) {
+                val last = livePoints.last()
+                val cx = last.x * size.width
+                val cy = last.y * density
+                val r = activeStrokeWidthDp * density * 0.55f
+                val ringColor = if (isDarkTheme) Color(0xFFFF8A80) else Color(0xFFD32F2F)
+                drawCircle(color = ringColor.copy(alpha = 0.16f), radius = r, center = Offset(cx, cy))
+                drawCircle(color = ringColor.copy(alpha = 0.72f), radius = r, center = Offset(cx, cy), style = Stroke(width = 1.5f * density))
+            } else {
+                with(InkBrushRenderer) {
+                    drawRawStroke(
+                        points = livePoints,
+                        tool = activeStrokeTool,
+                        colorToken = activeStrokeColor,
+                        widthDp = activeStrokeWidthDp,
+                        isDark = isDarkTheme,
+                        contentWidthPx = size.width
+                    )
+                }
+            }
+        }
+
+        val hover = hoverOffset
+        if (hover != null && livePoints.isEmpty()) {
+            val tool = inkState.effectiveTool
+            val r = (inkState.widthDpFor(tool) * density * 0.5f).coerceIn(4f * density, 24f * density)
+            val ringColor = if (tool.isEraser) {
+                if (isDarkTheme) Color(0xFFFF8A80) else Color(0xFFD32F2F)
+            } else {
+                InkColorPalette.resolve(inkState.activeColor, isDarkTheme)
+            }
+            drawCircle(color = ringColor.copy(alpha = 0.14f), radius = r, center = hover)
+            drawCircle(color = ringColor.copy(alpha = 0.62f), radius = r, center = hover, style = Stroke(width = 1.3f * density))
+        }
+    }
+}

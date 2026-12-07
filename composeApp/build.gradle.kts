@@ -90,6 +90,8 @@ kotlin {
 
         androidMain.dependencies {
             implementation(libs.androidx.core.ktx)
+            implementation(libs.androidx.graphics.core)
+            implementation(libs.androidx.input.motionprediction)
             implementation(libs.androidx.lifecycle.runtime.ktx)
             implementation(libs.androidx.lifecycle.viewmodel)
             implementation(libs.androidx.activity.compose)

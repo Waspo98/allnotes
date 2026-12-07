@@ -3,6 +3,7 @@ package app.overbay.allnotes.ui.workspace
 import app.overbay.allnotes.data.NoteRepository
 import app.overbay.allnotes.data.currentEpochMillis
 import app.overbay.allnotes.model.DocumentBlock
+import app.overbay.allnotes.model.InkStroke
 import app.overbay.allnotes.model.RichSpanKind
 import app.overbay.allnotes.ui.editor.spans.FontColorOption
 import app.overbay.allnotes.ui.editor.spans.RichSpanEngine
@@ -27,8 +28,12 @@ internal class WorkspaceEditorCoordinator(
     fun canRedo(pageId: String?): Boolean = undoRedo.canRedo(pageId)
     fun clearPage(pageId: String) = undoRedo.clearPage(pageId)
 
-    fun recordBeforeMutation(pageId: String, blocks: List<DocumentBlock>) {
-        undoRedo.recordBeforeMutation(pageId, blocks)
+    fun recordBeforeMutation(
+        pageId: String,
+        blocks: List<DocumentBlock>,
+        annotations: List<InkStroke> = emptyList()
+    ) {
+        undoRedo.recordBeforeMutation(pageId, blocks, annotations)
     }
 
     fun focusOrAppendTrailingParagraph() {
@@ -39,7 +44,7 @@ internal class WorkspaceEditorCoordinator(
             uiState.update { it.copy(activeBlockId = last.id, focusRequest = req) }
         } else {
             val newBlock = DocumentBlock.Paragraph(id = nextBlockId(), text = "")
-            undoRedo.recordBeforeMutation(page.id, page.blocks)
+            undoRedo.recordBeforeMutation(page.id, page.blocks, page.annotations)
             repository.appendBlock(page.id, newBlock)
             syncState()
             val req = EditorFocusRequest(newBlock.id, cursorOffset = 0, requestToken = nextFocusToken())
@@ -50,8 +55,8 @@ internal class WorkspaceEditorCoordinator(
 
     fun performUndo() {
         val page = uiState.value.activePage ?: return
-        val restored = undoRedo.undo(page.id, page.blocks) ?: return
-        repository.updatePageBlocks(page.id, restored, debounced = false)
+        val restored = undoRedo.undo(page.id, page.blocks, page.annotations) ?: return
+        repository.updatePageContent(page.id, restored.blocks, restored.annotations, debounced = false)
         syncState()
         uiState.update { it.copy(structureRevision = it.structureRevision + 1L) }
         scheduleAutoSync()
@@ -59,8 +64,8 @@ internal class WorkspaceEditorCoordinator(
 
     fun performRedo() {
         val page = uiState.value.activePage ?: return
-        val restored = undoRedo.redo(page.id, page.blocks) ?: return
-        repository.updatePageBlocks(page.id, restored, debounced = false)
+        val restored = undoRedo.redo(page.id, page.blocks, page.annotations) ?: return
+        repository.updatePageContent(page.id, restored.blocks, restored.annotations, debounced = false)
         syncState()
         uiState.update { it.copy(structureRevision = it.structureRevision + 1L) }
         scheduleAutoSync()
@@ -87,7 +92,9 @@ internal class WorkspaceEditorCoordinator(
         }
         if (res.blocks != page.blocks) {
             val coalesce = debounced && !res.isStructuralConversion
-            undoRedo.recordBeforeMutation(page.id, page.blocks, coalesce, res.activeBlockId, currentEpochMillis())
+            undoRedo.recordBeforeMutation(
+                page.id, page.blocks, page.annotations, coalesce, res.activeBlockId, currentEpochMillis()
+            )
             repository.updatePageBlocks(page.id, res.blocks, debounced = coalesce)
             syncState()
             scheduleAutoSync()
@@ -142,7 +149,9 @@ internal class WorkspaceEditorCoordinator(
         val page = uiState.value.activePage ?: return
         val updatedBlocks = transform(page.blocks)
         if (updatedBlocks == page.blocks) return
-        undoRedo.recordBeforeMutation(page.id, page.blocks, debounced, keepBlockActive ?: uiState.value.activeBlockId, currentEpochMillis())
+        undoRedo.recordBeforeMutation(
+            page.id, page.blocks, page.annotations, debounced, keepBlockActive ?: uiState.value.activeBlockId, currentEpochMillis()
+        )
         repository.updatePageBlocks(page.id, updatedBlocks, debounced = debounced)
         syncState()
         uiState.update {
@@ -209,7 +218,7 @@ internal class WorkspaceEditorCoordinator(
                         nextToken = nextFocusToken,
                         focusInserted = focusInserted
                     )
-                    undoRedo.recordBeforeMutation(page.id, page.blocks)
+                    undoRedo.recordBeforeMutation(page.id, page.blocks, page.annotations)
                     repository.updatePageBlocks(page.id, res.blocks, debounced = false)
                     syncState()
                     uiState.update {
@@ -230,7 +239,7 @@ internal class WorkspaceEditorCoordinator(
             }
         }
 
-        undoRedo.recordBeforeMutation(page.id, page.blocks)
+        undoRedo.recordBeforeMutation(page.id, page.blocks, page.annotations)
         if (afterBlockId == null) repository.appendBlock(page.id, block)
         else repository.updatePageBlocks(page.id, BlockMutationEngine.insertBlock(page.blocks, block, afterBlockId))
         syncState()
@@ -258,7 +267,7 @@ internal class WorkspaceEditorCoordinator(
         val page = uiState.value.activePage ?: return
         val idx = page.blocks.indexOfFirst { it.id == blockId }
         if (idx < 0) return
-        undoRedo.recordBeforeMutation(page.id, page.blocks)
+        undoRedo.recordBeforeMutation(page.id, page.blocks, page.annotations)
         val updated = ParagraphFlowEngine.coalesceAcrossRemovedIndex(page.blocks, idx)
         repository.updatePageBlocks(page.id, updated)
         syncState()
@@ -304,7 +313,8 @@ internal class WorkspaceEditorCoordinator(
             spans = RichSpanEngine.adjustSpansAfterEdit(activePara.text, nextText, activePara.spans)
         )
         val updatedBlocks = blocks.toMutableList().apply { this[idx] = updatedPara }
-        undoRedo.recordBeforeMutation(pageId, blocks)
+        val currentAnnotations = uiState.value.activePage?.annotations.orEmpty()
+        undoRedo.recordBeforeMutation(pageId, blocks, currentAnnotations)
         repository.updatePageBlocks(pageId, updatedBlocks, debounced = false)
         syncState()
         val req = EditorFocusRequest(activePara.id, cursorOffset = nextCaret, requestToken = nextFocusToken())

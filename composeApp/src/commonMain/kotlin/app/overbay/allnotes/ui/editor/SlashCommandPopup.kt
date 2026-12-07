@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.overbay.allnotes.ui.theme.AllNotesIcons
+import app.overbay.allnotes.ui.theme.AllNotesInkIcons
 import app.overbay.allnotes.ui.theme.AllNotesMotion
 import app.overbay.allnotes.ui.workspace.SlashCommandKind
 
@@ -156,4 +157,5 @@ private fun SlashCommandKind.icon(): ImageVector = when (this) {
     SlashCommandKind.CODE -> AllNotesIcons.Code
     SlashCommandKind.DIVIDER -> AllNotesIcons.Divider
     SlashCommandKind.ATTACHMENT -> AllNotesIcons.Image
+    SlashCommandKind.DRAWING -> AllNotesInkIcons.Stylus
 }

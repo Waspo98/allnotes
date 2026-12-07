@@ -4,6 +4,7 @@ import app.overbay.allnotes.model.ChecklistItem
 import app.overbay.allnotes.model.DeletedEntity
 import app.overbay.allnotes.model.DocumentBlock
 import app.overbay.allnotes.model.EntityKind
+import app.overbay.allnotes.model.InkStroke
 import app.overbay.allnotes.model.NotePage
 import app.overbay.allnotes.model.NoteSection
 import app.overbay.allnotes.model.Notebook
@@ -372,6 +373,25 @@ class NoteRepository(
         val now = nextTimestampMs()
         commitPageMutation(pageId, debounced = debounced) { page ->
             page.copy(blocks = blocks, updatedAtEpochMs = now)
+        }
+    }
+
+    fun updatePageAnnotations(pageId: String, annotations: List<InkStroke>, debounced: Boolean = false) {
+        val now = nextTimestampMs()
+        commitPageMutation(pageId, debounced = debounced) { page ->
+            page.copy(annotations = annotations, updatedAtEpochMs = now)
+        }
+    }
+
+    fun updatePageContent(
+        pageId: String,
+        blocks: List<DocumentBlock>,
+        annotations: List<InkStroke>,
+        debounced: Boolean = false
+    ) {
+        val now = nextTimestampMs()
+        commitPageMutation(pageId, debounced = debounced) { page ->
+            page.copy(blocks = blocks, annotations = annotations, updatedAtEpochMs = now)
         }
     }
 

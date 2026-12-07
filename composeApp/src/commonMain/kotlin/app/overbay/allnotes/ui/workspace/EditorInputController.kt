@@ -27,7 +27,8 @@ enum class SlashCommandKind(
     CALLOUT("/callout", "Callout Box", "Highlighted note, tip, or key takeaway"),
     CODE("/code", "Code Block", "Monospace snippet with copy button"),
     DIVIDER("/divider", "Horizontal Divider", "Visual section separator"),
-    ATTACHMENT("/image", "Image or Attachment", "Embed photo or file attachment")
+    ATTACHMENT("/image", "Image or Attachment", "Embed photo or file attachment"),
+    DRAWING("/draw", "Drawing / Sketch", "Freehand stylus & ink canvas")
 }
 
 /**
@@ -167,7 +168,7 @@ object EditorInputController {
         ) { preferredId -> listOf(EditorMarkdownTriggers.buildEmptySlashBlock(preferredId, kind, nextId)) }
 
         val targetId = splice.primaryBlockId
-        val focusReq = if (kind == SlashCommandKind.TABLE) {
+        val focusReq = if (kind == SlashCommandKind.TABLE || kind == SlashCommandKind.DRAWING) {
             null
         } else {
             EditorFocusRequest(targetId, subItemIndex = listSubItemIndex(kind), cursorOffset = 0, requestToken = nextToken())
@@ -455,7 +456,7 @@ object EditorInputController {
             } else {
                 ParagraphFlowEngine.LineBounds(0, current.text.length, current.text)
             }
-            if ((target == SlashCommandKind.TABLE || target == SlashCommandKind.DIVIDER) && lineRange.text.isNotBlank()) {
+            if ((target == SlashCommandKind.TABLE || target == SlashCommandKind.DIVIDER || target == SlashCommandKind.DRAWING) && lineRange.text.isNotBlank()) {
                 return EditorMutationResult(blocks, blockId)
             }
             val splice = ParagraphFlowEngine.replaceLineRangeWithBlocks(

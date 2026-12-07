@@ -360,6 +360,7 @@ class SqlDelightNoteStoreTest {
                 parentPageId = null,
                 title = "Orphan Query Page",
                 blocksJson = "[]",
+                annotationsJson = "[]",
                 isPinned = 0L,
                 updatedAtEpochMs = 1000L
             )

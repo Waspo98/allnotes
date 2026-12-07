@@ -16,6 +16,8 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.key
 import app.overbay.allnotes.model.DocumentBlock
 import app.overbay.allnotes.ui.editor.SlashCommandPopup
+import app.overbay.allnotes.ui.ink.DrawingBlockContent
+import app.overbay.allnotes.ui.ink.InkToolState
 import app.overbay.allnotes.ui.workspace.EditorFocusRequest
 import app.overbay.allnotes.ui.workspace.EditorInputController
 import app.overbay.allnotes.ui.workspace.SlashCommandKind
@@ -32,6 +34,7 @@ fun DocumentBlockView(
     onRequestMediaPicker: () -> Unit,
     onAction: (WorkspaceAction) -> Unit,
     showUnfocusedPlaceholder: Boolean = false,
+    inkState: InkToolState = InkToolState(),
     modifier: Modifier = Modifier
 ) {
     val slashMatches = if (isActive && block is DocumentBlock.Paragraph) {
@@ -81,18 +84,24 @@ fun DocumentBlockView(
         modifier = modifier
             .fillMaxWidth()
             .onFocusChanged { focusState ->
-                if (focusState.hasFocus && !isActive) {
+                if (focusState.hasFocus && !isActive && !inkState.isAnnotationOverlayActive) {
                     onAction(WorkspaceAction.SetActiveBlock(block.id))
                 }
             }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                if (!isActive) {
-                    onAction(WorkspaceAction.SetActiveBlock(block.id))
+            .then(
+                if (inkState.isAnnotationOverlayActive) {
+                    Modifier
+                } else {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        if (!isActive) {
+                            onAction(WorkspaceAction.SetActiveBlock(block.id))
+                        }
+                    }
                 }
-            }
+            )
     ) {
         when (block) {
             is DocumentBlock.Heading -> HeadingBlockContent(block, searchQuery, focusRequest, onAction)
@@ -112,6 +121,7 @@ fun DocumentBlockView(
             is DocumentBlock.CodeSnippet -> CodeSnippetBlockContent(block, isActive, searchQuery, focusRequest, onAction)
             is DocumentBlock.Divider -> DividerBlockContent(isActive)
             is DocumentBlock.Attachment -> AttachmentBlockContent(block, isActive, onAction)
+            is DocumentBlock.Drawing -> DrawingBlockContent(block, isActive, inkState, onAction)
         }
 
         SlashCommandPopup(

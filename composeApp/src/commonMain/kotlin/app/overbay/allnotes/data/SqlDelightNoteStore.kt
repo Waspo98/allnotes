@@ -4,6 +4,7 @@ import app.overbay.allnotes.db.AllNotesDatabase
 import app.overbay.allnotes.model.DeletedEntity
 import app.overbay.allnotes.model.DocumentBlock
 import app.overbay.allnotes.model.EntityKind
+import app.overbay.allnotes.model.InkStroke
 import app.overbay.allnotes.model.NotePage
 import app.overbay.allnotes.model.NoteSection
 import app.overbay.allnotes.model.Notebook
@@ -70,12 +71,14 @@ class SqlDelightNoteStore(
 
         val pages = queries.selectAllPages().executeAsList().map { row ->
             val blocks = parseBlocks(row.blocks_json)
+            val annotations = parseAnnotations(row.annotations_json)
             NotePage(
                 id = row.id,
                 sectionId = row.section_id,
                 parentPageId = row.parent_page_id,
                 title = row.title,
                 blocks = blocks,
+                annotations = annotations,
                 isPinned = row.is_pinned != 0L,
                 updatedAtEpochMs = row.updated_at_epoch_ms
             )
@@ -154,12 +157,14 @@ class SqlDelightNoteStore(
             // Upsert pages in two passes so out-of-order subpages never trip FK checks
             for (page in snapshot.pages) {
                 val blocksJson = json.encodeToString(page.blocks)
+                val annotationsJson = json.encodeToString(page.annotations)
                 queries.insertPage(
                     id = page.id,
                     sectionId = page.sectionId,
                     parentPageId = null,
                     title = page.title,
                     blocksJson = blocksJson,
+                    annotationsJson = annotationsJson,
                     isPinned = if (page.isPinned) 1L else 0L,
                     updatedAtEpochMs = page.updatedAtEpochMs
                 )
@@ -248,12 +253,14 @@ class SqlDelightNoteStore(
      */
     fun savePage(page: NotePage) {
         val blocksJson = json.encodeToString(page.blocks)
+        val annotationsJson = json.encodeToString(page.annotations)
         queries.insertPage(
             id = page.id,
             sectionId = page.sectionId,
             parentPageId = page.parentPageId,
             title = page.title,
             blocksJson = blocksJson,
+            annotationsJson = annotationsJson,
             isPinned = if (page.isPinned) 1L else 0L,
             updatedAtEpochMs = page.updatedAtEpochMs
         )
@@ -270,6 +277,7 @@ class SqlDelightNoteStore(
             parentPageId = row.parent_page_id,
             title = row.title,
             blocks = parseBlocks(row.blocks_json),
+            annotations = parseAnnotations(row.annotations_json),
             isPinned = row.is_pinned != 0L,
             updatedAtEpochMs = row.updated_at_epoch_ms
         )
@@ -293,6 +301,7 @@ class SqlDelightNoteStore(
                 parentPageId = row.parent_page_id,
                 title = row.title,
                 blocks = parseBlocks(row.blocks_json),
+                annotations = parseAnnotations(row.annotations_json),
                 isPinned = row.is_pinned != 0L,
                 updatedAtEpochMs = row.updated_at_epoch_ms
             )
@@ -308,6 +317,16 @@ class SqlDelightNoteStore(
             json.decodeFromString<List<DocumentBlock>>(blocksJson)
         } catch (e: Exception) {
             println("AllNotes SQLite: Failed to decode document blocks: ${e.message}")
+            emptyList()
+        }
+    }
+
+    private fun parseAnnotations(annotationsJson: String): List<InkStroke> {
+        if (annotationsJson.isBlank() || annotationsJson == "[]") return emptyList()
+        return try {
+            json.decodeFromString<List<InkStroke>>(annotationsJson)
+        } catch (e: Exception) {
+            println("AllNotes SQLite: Failed to decode page annotations: ${e.message}")
             emptyList()
         }
     }

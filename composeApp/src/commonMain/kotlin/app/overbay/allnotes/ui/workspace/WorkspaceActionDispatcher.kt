@@ -187,6 +187,44 @@ internal object WorkspaceActionDispatcher {
             is WorkspaceAction.UpdateCalloutTitle -> vm.updateCalloutTitle(action.blockId, action.title)
             is WorkspaceAction.UpdateCalloutTone -> vm.updateCalloutTone(action.blockId, action.tone)
             is WorkspaceAction.UpdateCodeLanguage -> vm.updateCodeLanguage(action.blockId, action.language)
+
+            is WorkspaceAction.InsertDrawing -> vm.inkController.insertDrawingBlock(action.afterBlockId)
+            is WorkspaceAction.SelectInkTool -> vm.inkController.selectTool(action.tool)
+            is WorkspaceAction.SelectInkColor -> vm.inkController.selectColor(action.color)
+            is WorkspaceAction.SetInkToolWidth -> vm.inkController.setToolWidth(action.tool, action.widthDp)
+            is WorkspaceAction.SetInkEraserMode -> vm.inkController.setEraserMode(action.mode)
+            WorkspaceAction.ToggleAnnotationOverlay -> vm.inkController.toggleAnnotationOverlay()
+            is WorkspaceAction.SetAnnotationOverlayActive -> vm.inkController.setAnnotationOverlayActive(action.active)
+            WorkspaceAction.ToggleAnnotationsVisibility -> vm.inkController.toggleAnnotationsVisibility()
+            is WorkspaceAction.SetInkToolbarVisible -> vm.inkController.setInkToolbarVisible(action.visible)
+            is WorkspaceAction.SetActiveDrawingBlock -> vm.inkController.activateDrawingBlock(action.blockId)
+            is WorkspaceAction.OpenFullScreenDrawing -> vm.inkController.openFullScreenDrawing(action.blockId)
+            WorkspaceAction.CloseFullScreenDrawing -> vm.inkController.closeFullScreenDrawing()
+            is WorkspaceAction.SetTempButtonEraser -> vm.inkController.setTempButtonEraser(action.pressed)
+            is WorkspaceAction.AppendDrawingStroke -> vm.inkController.appendDrawingStroke(
+                action.blockId, action.stroke, action.autoExpandToHeightDp
+            )
+            is WorkspaceAction.EraseDrawingStrokes -> vm.inkController.eraseDrawingStrokes(
+                action.blockId, action.eraserPoints, action.eraserRadiusDp, action.contentWidthDp
+            )
+            is WorkspaceAction.ResizeDrawingBlock -> vm.inkController.resizeDrawingBlock(action.blockId, action.newHeightDp)
+            is WorkspaceAction.SetDrawingBackground -> vm.inkController.setDrawingBackground(action.blockId, action.background)
+            is WorkspaceAction.ClearDrawingBlock -> vm.inkController.clearDrawingBlock(action.blockId)
+            is WorkspaceAction.AppendPageAnnotationStroke -> vm.inkController.appendPageAnnotationStroke(action.stroke)
+            is WorkspaceAction.ErasePageAnnotations -> vm.inkController.erasePageAnnotations(
+                action.eraserPoints, action.eraserRadiusDp, action.contentWidthDp, action.anchorYOffsetDpById
+            )
+            WorkspaceAction.ClearPageAnnotations -> vm.inkController.clearPageAnnotations()
+            is WorkspaceAction.SetAutoShowInkToolbarOnPenDetach -> vm.inkController.setAutoShowInkToolbarOnPenDetach(action.enabled)
+            is WorkspaceAction.RequestPageScroll -> vm.updateUiState {
+                it.copy(pageScrollRequest = PageScrollRequest(action.direction, vm.nextFocusToken()))
+            }
+            is WorkspaceAction.ConsumePageScrollRequest -> vm.updateUiState {
+                if (it.pageScrollRequest?.token == action.token) it.copy(pageScrollRequest = null) else it
+            }
+            is WorkspaceAction.ConsumePageScrollDeltaRequest -> vm.updateUiState {
+                if (it.pageScrollDeltaRequest?.token == action.token) it.copy(pageScrollDeltaRequest = null) else it
+            }
         }
     }
 }

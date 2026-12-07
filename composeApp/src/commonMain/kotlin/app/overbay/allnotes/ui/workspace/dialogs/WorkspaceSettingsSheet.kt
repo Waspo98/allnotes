@@ -222,6 +222,31 @@ private fun WorkspaceSettingsContent(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Text(
+                    text = "Stylus & Ink",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                SettingsToggleRow(
+                    title = "Auto-open Ink Toolbar on detach",
+                    subtitle = "Reveal the stylus toolbar when your pen detaches from its charger and collapse when re-attached",
+                    checked = prefs.autoShowInkToolbarOnPenDetach,
+                    onCheckedChange = {
+                        onAction(WorkspaceAction.SetAutoShowInkToolbarOnPenDetach(it))
+                    }
+                )
+            }
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
