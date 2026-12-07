@@ -26,7 +26,7 @@ object InkEraserEngine {
         contentWidthDp: Float,
         mode: InkEraserMode,
         nextStrokeId: () -> String,
-        strokeYOffsetDp: (InkStroke) -> Float = { 0f }
+        strokeYOffsetDp: (InkStroke) -> Float? = { 0f }
     ): List<InkStroke> {
         if (strokes.isEmpty() || eraserPoints.isEmpty()) return strokes
         val width = contentWidthDp.coerceAtLeast(100f)
@@ -52,9 +52,14 @@ object InkEraserEngine {
         val result = ArrayList<InkStroke>(strokes.size)
 
         for (stroke in strokes) {
+            val yShift = strokeYOffsetDp(stroke)
+            if (yShift == null) {
+                // Anchor block is off-screen; preserve stroke untouched
+                result.add(stroke)
+                continue
+            }
             val pts = stroke.decodePoints()
             if (pts.isEmpty()) continue
-            val yShift = strokeYOffsetDp(stroke)
             val hitRadius = radius + stroke.widthDp * 0.5f
 
             // Fast AABB rejection

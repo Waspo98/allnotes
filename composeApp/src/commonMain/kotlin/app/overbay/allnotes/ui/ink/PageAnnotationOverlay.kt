@@ -102,7 +102,6 @@ fun PageAnnotationOverlay(
             PlatformInkSurface(
                 inkState = inkState,
                 isDarkTheme = isDark,
-                contentWidthDp = viewportWidthDp,
                 stylusOnly = true,
                 onStrokeStarted = {},
                 onStrokeCommitted = { rawPoints, tool, color, widthDp, startYDp ->
@@ -137,9 +136,6 @@ fun PageAnnotationOverlay(
                             anchorYOffsetDpById = offsetsDp
                         )
                     )
-                },
-                onTempButtonEraserChanged = { pressed ->
-                    onAction(WorkspaceAction.SetTempButtonEraser(pressed))
                 },
                 modifier = Modifier.fillMaxSize()
             )

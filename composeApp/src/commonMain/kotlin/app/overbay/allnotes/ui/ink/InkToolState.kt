@@ -28,9 +28,6 @@ data class InkToolState(
     fun widthDpFor(tool: InkToolId = effectiveTool): Float =
         strokeWidthByTool[tool] ?: tool.defaultWidthDp
 
-    val isInkModeActive: Boolean
-        get() = isAnnotationOverlayActive || isInkToolbarVisible || activeDrawingBlockId != null || fullScreenDrawingBlockId != null
-
     companion object {
         fun defaultStrokeWidths(): Map<InkToolId, Float> = mapOf(
             InkToolId.PEN to InkToolId.PEN.defaultWidthDp,

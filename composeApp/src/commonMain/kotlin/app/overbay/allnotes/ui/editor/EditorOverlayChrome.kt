@@ -5,6 +5,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
@@ -34,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.overbay.allnotes.model.DocumentBlock
+import app.overbay.allnotes.model.NotePage
 import app.overbay.allnotes.ui.editor.toolbar.MobileReadingPill
 import app.overbay.allnotes.ui.ink.FullScreenDrawingDialog
 import app.overbay.allnotes.ui.ink.InkFloatingToolbar
@@ -157,6 +162,47 @@ internal fun BoxScope.MobileEditorChromeOverlay(
 }
 
 @Composable
+internal fun EditorScrollEffects(
+    state: WorkspaceUiState,
+    renderedPage: NotePage,
+    listState: LazyListState,
+    onAction: (WorkspaceAction) -> Unit
+) {
+    val targetBlockId = state.focusRequest?.blockId ?: state.activeBlockId
+    val targetBlockIndex = if (targetBlockId != null) {
+        renderedPage.blocks.indexOfFirst { it.id == targetBlockId }
+    } else -1
+
+    LaunchedEffect(targetBlockId, targetBlockIndex, state.focusRequest?.requestToken) {
+        if (targetBlockIndex < 0) return@LaunchedEffect
+        val listIdx = targetBlockIndex + 1
+        val layoutInfo = listState.layoutInfo
+        val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == listIdx }
+        val viewportBottom = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
+        val isIntersectingViewport = itemInfo != null &&
+            (itemInfo.offset + itemInfo.size) > layoutInfo.viewportStartOffset &&
+            itemInfo.offset < viewportBottom
+        if (!isIntersectingViewport) {
+            listState.animateScrollToItem(listIdx)
+        }
+    }
+
+    LaunchedEffect(state.pageScrollRequest?.token) {
+        val req = state.pageScrollRequest ?: return@LaunchedEffect
+        val viewportH = (listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset)
+            .toFloat().coerceAtLeast(320f)
+        listState.animateScrollBy(req.direction * viewportH * 0.85f)
+        onAction(WorkspaceAction.ConsumePageScrollRequest(req.token))
+    }
+
+    LaunchedEffect(state.pageScrollDeltaRequest?.token) {
+        val req = state.pageScrollDeltaRequest ?: return@LaunchedEffect
+        listState.scrollBy(req.deltaPx)
+        onAction(WorkspaceAction.ConsumePageScrollDeltaRequest(req.token))
+    }
+}
+
+@Composable
 internal fun BoxScope.EditorInkChromeOverlay(
     state: WorkspaceUiState,
     onAction: (WorkspaceAction) -> Unit
@@ -190,7 +236,8 @@ internal fun BoxScope.EditorInkChromeOverlay(
             inkState = inkState,
             canUndo = state.canUndo,
             canRedo = state.canRedo,
-            showAnnotationControls = inkState.isAnnotationOverlayActive,
+            showAnnotationControls = inkState.isAnnotationOverlayActive ||
+                (inkState.activeDrawingBlockId == null && !inkState.areAnnotationsVisible),
             hasAnnotations = page.annotations.isNotEmpty(),
             onAction = onAction,
             onDone = { onAction(WorkspaceAction.SetInkToolbarVisible(false)) }

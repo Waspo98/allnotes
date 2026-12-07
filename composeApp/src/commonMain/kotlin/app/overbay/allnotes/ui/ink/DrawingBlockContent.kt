@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -146,7 +145,6 @@ fun DrawingBlockContent(
                     PlatformInkSurface(
                         inkState = inkState,
                         isDarkTheme = isDark,
-                        contentWidthDp = canvasWidthDp,
                         stylusOnly = true,
                         onStrokeStarted = {
                             if (inkState.activeDrawingBlockId != block.id) {
@@ -177,9 +175,6 @@ fun DrawingBlockContent(
                                     contentWidthDp = canvasWidthDp
                                 )
                             )
-                        },
-                        onTempButtonEraserChanged = { pressed ->
-                            onAction(WorkspaceAction.SetTempButtonEraser(pressed))
                         },
                         modifier = Modifier.fillMaxSize()
                     )

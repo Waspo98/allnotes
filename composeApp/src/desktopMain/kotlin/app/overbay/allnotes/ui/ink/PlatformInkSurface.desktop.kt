@@ -10,7 +10,6 @@ import app.overbay.allnotes.model.InkToolId
 actual fun PlatformInkSurface(
     inkState: InkToolState,
     isDarkTheme: Boolean,
-    contentWidthDp: Float,
     stylusOnly: Boolean,
     onStrokeStarted: () -> Unit,
     onStrokeCommitted: (
@@ -24,13 +23,11 @@ actual fun PlatformInkSurface(
         eraserPoints: List<InkPoint>,
         eraserRadiusDp: Float
     ) -> Unit,
-    onTempButtonEraserChanged: (Boolean) -> Unit,
     modifier: Modifier
 ) {
     ComposePointerInkSurface(
         inkState = inkState,
         isDarkTheme = isDarkTheme,
-        contentWidthDp = contentWidthDp,
         stylusOnly = false, // Allow mouse, trackpad, and Windows pen on Desktop
         onStrokeStarted = onStrokeStarted,
         onStrokeCommitted = onStrokeCommitted,

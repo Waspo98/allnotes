@@ -22,26 +22,16 @@ import app.overbay.allnotes.model.InkToolId
 import kotlin.math.abs
 
 /**
- * Ultra-low-latency Android stylus capture & wet-ink rendering host:
- * - API 29+: renders wet strokes + 1–2 frames of [MotionEventPredictor] predicted points directly
- *   into Android's front buffer via [CanvasFrontBufferedRenderer], bypassing SurfaceFlinger's
- *   multi-frame buffer queue.
- * - API 24–28: graceful fallback rendering on a dedicated hardware-accelerated overlay [View].
- * - Requests unbuffered dispatch (`InputDevice.SOURCE_STYLUS`) and drains every historical
- *   digitizer sample (`getHistoricalX/Y/Pressure/AxisValue`).
- * - Strictly filters drawing by `TOOL_TYPE_STYLUS` / `TOOL_TYPE_ERASER` when [stylusOnly] is true,
- *   letting `TOOL_TYPE_FINGER` pass through to parent scrolling containers, and cancels accidental
- *   palm touches on `MotionEvent.FLAG_CANCELED` / `ACTION_CANCEL`.
- * - Tracks `ACTION_HOVER_ENTER/MOVE/EXIT` + `AXIS_DISTANCE` for a live brush/eraser hover ring.
- * - Honors Stylo 2's fused `MotionEvent.BUTTON_STYLUS_PRIMARY` toggle across down/move/hover/button
- *   events to switch to eraser temporarily and revert on release.
+ * Low-latency Android stylus capture & wet-ink host: uses [CanvasFrontBufferedRenderer] +
+ * [MotionEventPredictor] on API 29+ (with a fallback overlay [View] on API 24–28 or when front
+ * buffering is unavailable), drains historical digitizer axes, rejects finger/palm touches when
+ * [stylusOnly] is true, draws a stylus hover ring, and honors `BUTTON_STYLUS_PRIMARY` erasing.
  */
 @SuppressLint("ViewConstructor")
 internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
 
     var inkState: InkToolState = InkToolState()
     var isDarkTheme: Boolean = false
-    var contentWidthDp: Float = 360f
     var stylusOnly: Boolean = true
 
     var onStrokeStarted: () -> Unit = {}
@@ -53,7 +43,6 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
         startYDp: Float
     ) -> Unit = { _, _, _, _, _ -> }
     var onEraseCommitted: (eraserPoints: List<InkPoint>, eraserRadiusDp: Float) -> Unit = { _, _ -> }
-    var onTempButtonEraserChanged: (Boolean) -> Unit = {}
 
     private val density: Float = resources.displayMetrics.density
     private val drawer = AndroidInkCanvasDrawer()
@@ -75,9 +64,8 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
     private val hoverAndFallbackOverlay = object : View(context) {
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                fallbackWetFrame?.let { drawer.drawWetFrame(canvas, it) }
-            }
+            // Never use PorterDuff.Mode.CLEAR on a regular View canvas (paints opaque black under HW accel)
+            fallbackWetFrame?.let { drawer.drawWetFrame(canvas, it, clearCanvas = false) }
             hoverState?.let { drawer.drawHoverCursor(canvas, it, density) }
         }
     }
@@ -156,6 +144,11 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
+    @Suppress("UNCHECKED_CAST")
+    private fun activeRendererQ(): CanvasFrontBufferedRenderer<WetStrokeFrame>? =
+        (frontBufferedRenderer as? CanvasFrontBufferedRenderer<WetStrokeFrame>)?.takeIf { it.isValid() }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun releaseFrontBufferedRendererQ() {
         @Suppress("UNCHECKED_CAST")
         val renderer = frontBufferedRenderer as? CanvasFrontBufferedRenderer<WetStrokeFrame>
@@ -221,8 +214,12 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
 
         val isStylusOrEraser = toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
         if (stylusOnly && !isStylusOrEraser) {
-            // Strictly reject finger/palm touches for ink so parent LazyColumn scrolls smoothly
-            if (activePointerId != MotionEvent.INVALID_POINTER_ID && isPalmCanceled(event)) {
+            // Strictly reject finger/palm touches so parent LazyColumn scrolls smoothly.
+            // Never cancel an active stylus stroke when Android palm rejection cancels a palm pointer.
+            if (activePointerId != MotionEvent.INVALID_POINTER_ID &&
+                event.getPointerId(pointerIndex) == activePointerId &&
+                isPalmCanceled(event)
+            ) {
                 cancelActiveStroke()
             }
             return false
@@ -249,7 +246,7 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
                 liveRealPoints.clear()
                 motionPredictor.record(event)
 
-                val firstPt = extractPoint(event, pointerIndex)
+                val firstPt = event.extractInkPoint(pointerIndex, width.toFloat(), density)
                 strokeStartYDp = firstPt.y
                 liveRealPoints.add(firstPt)
                 onStrokeStarted()
@@ -275,13 +272,13 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
                 motionPredictor.record(event)
 
                 // Drain every raw historical digitizer sample first
-                val historySize = event.historySize
-                for (h in 0 until historySize) {
-                    liveRealPoints.add(extractHistoricalPoint(event, trackedIdx, h))
+                val w = width.toFloat()
+                for (h in 0 until event.historySize) {
+                    liveRealPoints.add(event.extractHistoricalInkPoint(trackedIdx, h, w, density))
                 }
-                liveRealPoints.add(extractPoint(event, trackedIdx))
+                liveRealPoints.add(event.extractInkPoint(trackedIdx, w, density))
 
-                val predictedPts = extractPredictedPoints()
+                val predictedPts = motionPredictor.extractPredictedInkPoints(activePointerId, w, density)
                 renderWet(predicted = predictedPts)
                 return true
             }
@@ -296,10 +293,11 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
                     return true
                 }
 
+                val w = width.toFloat()
                 for (h in 0 until event.historySize) {
-                    liveRealPoints.add(extractHistoricalPoint(event, trackedIdx, h))
+                    liveRealPoints.add(event.extractHistoricalInkPoint(trackedIdx, h, w, density))
                 }
-                liveRealPoints.add(extractPoint(event, trackedIdx))
+                liveRealPoints.add(event.extractInkPoint(trackedIdx, w, density))
                 commitActiveStroke()
                 return true
             }
@@ -317,7 +315,6 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
         if (primaryPressed != lastPrimaryButtonDown) {
             lastPrimaryButtonDown = primaryPressed
             PlatformStylusBridge.emitPrimaryButtonChanged(primaryPressed)
-            onTempButtonEraserChanged(primaryPressed)
         }
     }
 
@@ -332,44 +329,6 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
             (event.flags and MotionEvent.FLAG_CANCELED) != 0
     }
 
-    private fun extractPoint(event: MotionEvent, pointerIndex: Int): InkPoint {
-        val w = width.toFloat().coerceAtLeast(1f)
-        return InkPoint(
-            x = (event.getX(pointerIndex) / w).coerceIn(-0.1f, 1.1f),
-            y = event.getY(pointerIndex) / density,
-            pressure = event.getPressure(pointerIndex).coerceIn(0f, 1f),
-            tilt = event.getAxisValue(MotionEvent.AXIS_TILT, pointerIndex).coerceAtLeast(0f),
-            orientation = event.getOrientation(pointerIndex)
-        )
-    }
-
-    private fun extractHistoricalPoint(event: MotionEvent, pointerIndex: Int, historyPos: Int): InkPoint {
-        val w = width.toFloat().coerceAtLeast(1f)
-        return InkPoint(
-            x = (event.getHistoricalX(pointerIndex, historyPos) / w).coerceIn(-0.1f, 1.1f),
-            y = event.getHistoricalY(pointerIndex, historyPos) / density,
-            pressure = event.getHistoricalPressure(pointerIndex, historyPos).coerceIn(0f, 1f),
-            tilt = event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, pointerIndex, historyPos).coerceAtLeast(0f),
-            orientation = event.getHistoricalOrientation(pointerIndex, historyPos)
-        )
-    }
-
-    private fun extractPredictedPoints(): List<InkPoint> {
-        val predicted = runCatching { motionPredictor.predict() }.getOrNull() ?: return emptyList()
-        return try {
-            val idx = predicted.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: 0
-            val count = predicted.historySize + 1
-            val out = ArrayList<InkPoint>(count)
-            for (h in 0 until predicted.historySize) {
-                out.add(extractHistoricalPoint(predicted, idx, h))
-            }
-            out.add(extractPoint(predicted, idx))
-            out
-        } finally {
-            predicted.recycle()
-        }
-    }
-
     private fun renderWet(predicted: List<InkPoint>) {
         val frame = WetStrokeFrame(
             realPoints = ArrayList(liveRealPoints),
@@ -382,9 +341,12 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
             contentWidthPx = width.toFloat().coerceAtLeast(1f)
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            @Suppress("UNCHECKED_CAST")
-            val renderer = frontBufferedRenderer as? CanvasFrontBufferedRenderer<WetStrokeFrame>
-            if (renderer != null && renderer.isValid()) {
+            val renderer = activeRendererQ()
+            if (renderer != null) {
+                if (fallbackWetFrame != null) {
+                    fallbackWetFrame = null
+                    hoverAndFallbackOverlay.invalidate()
+                }
                 renderer.renderFrontBufferedLayer(frame)
                 return
             }
@@ -405,11 +367,7 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
         parent?.requestDisallowInterceptTouchEvent(false)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            @Suppress("UNCHECKED_CAST")
-            val renderer = frontBufferedRenderer as? CanvasFrontBufferedRenderer<WetStrokeFrame>
-            if (renderer != null && renderer.isValid()) {
-                renderer.commit()
-            }
+            activeRendererQ()?.commit()
         }
         fallbackWetFrame = null
         hoverAndFallbackOverlay.invalidate()
@@ -429,11 +387,7 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
         parent?.requestDisallowInterceptTouchEvent(false)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            @Suppress("UNCHECKED_CAST")
-            val renderer = frontBufferedRenderer as? CanvasFrontBufferedRenderer<WetStrokeFrame>
-            if (renderer != null && renderer.isValid()) {
-                renderer.cancel()
-            }
+            activeRendererQ()?.cancel()
         }
         fallbackWetFrame = null
         hoverAndFallbackOverlay.invalidate()

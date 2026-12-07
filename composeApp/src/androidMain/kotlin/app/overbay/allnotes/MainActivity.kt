@@ -6,6 +6,7 @@ import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.os.Build
 import android.os.Bundle
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
@@ -25,6 +26,7 @@ import app.overbay.allnotes.data.AndroidStoragePaths
 import app.overbay.allnotes.ui.ink.PlatformStylusBridge
 import app.overbay.allnotes.ui.ink.Stylo2BroadcastReceiver
 import app.overbay.allnotes.ui.theme.AllNotesTheme
+import app.overbay.allnotes.ui.workspace.ActiveDialog
 import app.overbay.allnotes.ui.workspace.WorkspaceAction
 import app.overbay.allnotes.ui.workspace.WorkspaceViewModel
 import java.io.File
@@ -104,7 +106,15 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN) {
+        val state = retainedViewModel?.uiState?.value
+        val hasModalOpen = state != null && (
+            state.activeDialog != ActiveDialog.NONE ||
+                state.isBlockInsertSheetOpen ||
+                state.isMobileHierarchySheetOpen ||
+                state.previewAttachment != null ||
+                state.inkState.fullScreenDrawingBlockId != null
+            )
+        if (!hasModalOpen && event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_PAGE_UP -> {
                     PlatformStylusBridge.emitPageScroll(direction = -1)
@@ -120,19 +130,29 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_BUTTON_PRESS ||
-            ev.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE
+        val isStylusEvent = (ev.source and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS ||
+            (ev.pointerCount > 0 && (
+                ev.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS ||
+                    ev.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER
+                ))
+        if (isStylusEvent && (
+                ev.actionMasked == MotionEvent.ACTION_BUTTON_PRESS ||
+                    ev.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE
+                )
         ) {
             val pressed = (ev.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
             PlatformStylusBridge.emitPrimaryButtonChanged(pressed)
-        } else if (ev.actionMasked == MotionEvent.ACTION_SCROLL) {
+        }
+        // Let Compose / child views (sidebars, sheets, dropdowns, ink surface) handle scroll first
+        val handled = super.dispatchGenericMotionEvent(ev)
+        if (!handled && ev.actionMasked == MotionEvent.ACTION_SCROLL) {
             val vScroll = ev.getAxisValue(MotionEvent.AXIS_VSCROLL)
             if (abs(vScroll) > 0.001f) {
                 PlatformStylusBridge.emitVerticalScrollDelta(-vScroll * 64f * resources.displayMetrics.density)
                 return true
             }
         }
-        return super.dispatchGenericMotionEvent(ev)
+        return handled
     }
 
     private fun handleLaunchIntent(intent: Intent?, vm: WorkspaceViewModel) {

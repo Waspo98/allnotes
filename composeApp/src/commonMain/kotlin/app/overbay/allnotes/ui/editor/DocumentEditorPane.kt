@@ -5,8 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -211,38 +209,12 @@ fun DocumentEditorPane(
                             val listState = rememberLazyListState()
                             val titleHolder = rememberSyncedFieldHolder("page-title-${renderedPage.id}", renderedPage.title)
 
-                            val targetBlockId = state.focusRequest?.blockId ?: state.activeBlockId
-                            val targetBlockIndex = if (targetBlockId != null) {
-                                renderedPage.blocks.indexOfFirst { it.id == targetBlockId }
-                            } else -1
-
-                            LaunchedEffect(targetBlockId, targetBlockIndex, state.focusRequest?.requestToken) {
-                                if (targetBlockIndex < 0) return@LaunchedEffect
-                                val listIdx = targetBlockIndex + 1
-                                val layoutInfo = listState.layoutInfo
-                                val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == listIdx }
-                                val viewportBottom = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
-                                val isIntersectingViewport = itemInfo != null &&
-                                    (itemInfo.offset + itemInfo.size) > layoutInfo.viewportStartOffset &&
-                                    itemInfo.offset < viewportBottom
-                                if (!isIntersectingViewport) {
-                                    listState.animateScrollToItem(listIdx)
-                                }
-                            }
-
-                            LaunchedEffect(state.pageScrollRequest?.token) {
-                                val req = state.pageScrollRequest ?: return@LaunchedEffect
-                                val viewportH = (listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset)
-                                    .toFloat().coerceAtLeast(320f)
-                                listState.animateScrollBy(req.direction * viewportH * 0.85f)
-                                onAction(WorkspaceAction.ConsumePageScrollRequest(req.token))
-                            }
-
-                            LaunchedEffect(state.pageScrollDeltaRequest?.token) {
-                                val req = state.pageScrollDeltaRequest ?: return@LaunchedEffect
-                                listState.scrollBy(req.deltaPx)
-                                onAction(WorkspaceAction.ConsumePageScrollDeltaRequest(req.token))
-                            }
+                            EditorScrollEffects(
+                                state = state,
+                                renderedPage = renderedPage,
+                                listState = listState,
+                                onAction = onAction
+                            )
 
                             val isBlankPage = isBlankPageBody(renderedPage.blocks)
                             val annotating = state.inkState.isAnnotationOverlayActive

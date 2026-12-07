@@ -20,7 +20,6 @@ import app.overbay.allnotes.model.InkToolId
 expect fun PlatformInkSurface(
     inkState: InkToolState,
     isDarkTheme: Boolean,
-    contentWidthDp: Float,
     stylusOnly: Boolean,
     onStrokeStarted: () -> Unit,
     onStrokeCommitted: (
@@ -34,6 +33,5 @@ expect fun PlatformInkSurface(
         eraserPoints: List<InkPoint>,
         eraserRadiusDp: Float
     ) -> Unit,
-    onTempButtonEraserChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 )

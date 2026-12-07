@@ -243,4 +243,103 @@ class InkEngineAndStylusTest {
         )
         assertNotEquals(InkToolId.ERASER, persisted.last())
     }
+
+    @Test
+    fun erasingPageAnnotationsPreservesOffScreenStrokesAndResolvesHeaderFallback() {
+        val repo = NoteRepository(storage = FakeInkStorage(), persistOnBackground = false)
+        val vm = WorkspaceViewModel(repository = repo, coroutineDispatcher = UnconfinedTestDispatcher())
+
+        val offScreenStroke = InkStroke(
+            id = "ann-offscreen",
+            tool = InkToolId.PEN,
+            color = InkColorToken.AUTO_INK,
+            widthDp = 4f,
+            anchorBlockId = "blk-scrolled-away",
+            packedPoints = InkPointCodec.encode(listOf(InkPoint(0.2f, 20f), InkPoint(0.8f, 20f)))
+        )
+        val visibleStroke = InkStroke(
+            id = "ann-visible",
+            tool = InkToolId.PEN,
+            color = InkColorToken.INDIGO,
+            widthDp = 4f,
+            anchorBlockId = "blk-visible",
+            packedPoints = InkPointCodec.encode(listOf(InkPoint(0.2f, 20f), InkPoint(0.8f, 20f)))
+        )
+        val nullAnchorHeaderStroke = InkStroke(
+            id = "ann-header-null",
+            tool = InkToolId.HIGHLIGHTER,
+            color = InkColorToken.AMBER,
+            widthDp = 16f,
+            anchorBlockId = null,
+            packedPoints = InkPointCodec.encode(listOf(InkPoint(0.2f, 15f), InkPoint(0.8f, 15f)))
+        )
+
+        vm.dispatch(WorkspaceAction.AppendPageAnnotationStroke(offScreenStroke))
+        vm.dispatch(WorkspaceAction.AppendPageAnnotationStroke(visibleStroke))
+        vm.dispatch(WorkspaceAction.AppendPageAnnotationStroke(nullAnchorHeaderStroke))
+
+        // Erase near viewport y=20dp while ONLY blk-visible is on-screen at yOffset=100dp
+        // (off-screen blk-scrolled-away & off-screen header must NOT be erased!)
+        vm.dispatch(
+            WorkspaceAction.ErasePageAnnotations(
+                eraserPoints = listOf(InkPoint(0.5f, 10f), InkPoint(0.5f, 30f)),
+                eraserRadiusDp = 12f,
+                contentWidthDp = 400f,
+                anchorYOffsetDpById = mapOf("blk-visible" to 100f)
+            )
+        )
+        assertEquals(
+            listOf("ann-offscreen", "ann-visible", "ann-header-null"),
+            vm.uiState.value.activePage?.annotations?.map { it.id }
+        )
+
+        // Now erase across blk-visible (at y=120dp) and header (visible at y=0dp -> y=15dp)
+        vm.dispatch(
+            WorkspaceAction.ErasePageAnnotations(
+                eraserPoints = listOf(InkPoint(0.5f, 110f), InkPoint(0.5f, 130f)),
+                eraserRadiusDp = 12f,
+                contentWidthDp = 400f,
+                anchorYOffsetDpById = mapOf("blk-visible" to 100f)
+            )
+        )
+        assertEquals(
+            listOf("ann-offscreen", "ann-header-null"),
+            vm.uiState.value.activePage?.annotations?.map { it.id }
+        )
+
+        vm.dispatch(
+            WorkspaceAction.ErasePageAnnotations(
+                eraserPoints = listOf(InkPoint(0.5f, 5f), InkPoint(0.5f, 25f)),
+                eraserRadiusDp = 12f,
+                contentWidthDp = 400f,
+                anchorYOffsetDpById = mapOf(InkPointCodec.PAGE_HEADER_ANCHOR_ID to 0f)
+            )
+        )
+        assertEquals(
+            listOf("ann-offscreen"),
+            vm.uiState.value.activePage?.annotations?.map { it.id }
+        )
+    }
+
+    @Test
+    fun togglingAnnotationsVisibilityHidesAndRestoresOverlayCleanly() {
+        val repo = NoteRepository(storage = FakeInkStorage(), persistOnBackground = false)
+        val vm = WorkspaceViewModel(repository = repo, coroutineDispatcher = UnconfinedTestDispatcher())
+
+        vm.dispatch(WorkspaceAction.ToggleAnnotationOverlay)
+        assertTrue(vm.uiState.value.inkState.isAnnotationOverlayActive)
+        assertTrue(vm.uiState.value.inkState.areAnnotationsVisible)
+        assertTrue(vm.uiState.value.inkState.isInkToolbarVisible)
+
+        // Hide annotations: turns off overlay, keeps toolbar open so user can toggle back on
+        vm.dispatch(WorkspaceAction.ToggleAnnotationsVisibility)
+        assertFalse(vm.uiState.value.inkState.areAnnotationsVisible)
+        assertFalse(vm.uiState.value.inkState.isAnnotationOverlayActive)
+        assertTrue(vm.uiState.value.inkState.isInkToolbarVisible)
+
+        // Show annotations again: restores visibility & active annotation overlay
+        vm.dispatch(WorkspaceAction.ToggleAnnotationsVisibility)
+        assertTrue(vm.uiState.value.inkState.areAnnotationsVisible)
+        assertTrue(vm.uiState.value.inkState.isAnnotationOverlayActive)
+    }
 }

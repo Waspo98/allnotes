@@ -31,9 +31,7 @@ object InkBrushRenderer {
 
     data class SegmentStyle(
         val strokeWidthPx: Float,
-        val alpha: Float,
-        val isFlatChisel: Boolean = false,
-        val chiselAngleRad: Float = 0f
+        val alpha: Float
     )
 
     fun computeSegmentStyle(
@@ -84,9 +82,7 @@ object InkBrushRenderer {
                 // Translucent chisel marker
                 SegmentStyle(
                     strokeWidthPx = baseWidthPx.coerceAtLeast(4f),
-                    alpha = 0.30f,
-                    isFlatChisel = true,
-                    chiselAngleRad = if (avgTilt > 0.1f) avgOrient else (PI.toFloat() * 0.15f)
+                    alpha = 0.30f
                 )
             }
             InkToolId.ERASER -> {

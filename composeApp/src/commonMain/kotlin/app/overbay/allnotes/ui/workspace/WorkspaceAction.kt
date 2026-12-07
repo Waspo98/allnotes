@@ -167,13 +167,11 @@ sealed interface WorkspaceAction {
     data class SetInkToolWidth(val tool: InkToolId, val widthDp: Float) : WorkspaceAction
     data class SetInkEraserMode(val mode: InkEraserMode) : WorkspaceAction
     data object ToggleAnnotationOverlay : WorkspaceAction
-    data class SetAnnotationOverlayActive(val active: Boolean) : WorkspaceAction
     data object ToggleAnnotationsVisibility : WorkspaceAction
     data class SetInkToolbarVisible(val visible: Boolean) : WorkspaceAction
     data class SetActiveDrawingBlock(val blockId: String?) : WorkspaceAction
     data class OpenFullScreenDrawing(val blockId: String) : WorkspaceAction
     data object CloseFullScreenDrawing : WorkspaceAction
-    data class SetTempButtonEraser(val pressed: Boolean) : WorkspaceAction
     data class AppendDrawingStroke(
         val blockId: String,
         val stroke: InkStroke,

@@ -2,6 +2,7 @@ package app.overbay.allnotes.ui.ink
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -11,10 +12,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -31,7 +32,6 @@ import app.overbay.allnotes.model.InkToolId
 internal fun ComposePointerInkSurface(
     inkState: InkToolState,
     isDarkTheme: Boolean,
-    contentWidthDp: Float,
     stylusOnly: Boolean,
     onStrokeStarted: () -> Unit,
     onStrokeCommitted: (
@@ -48,6 +48,7 @@ internal fun ComposePointerInkSurface(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current.density
+    val eraserRingColor = MaterialTheme.colorScheme.error
     val latestInkState by rememberUpdatedState(inkState)
     val latestOnStarted by rememberUpdatedState(onStrokeStarted)
     val latestOnStrokeCommitted by rememberUpdatedState(onStrokeCommitted)
@@ -107,6 +108,11 @@ internal fun ComposePointerInkSurface(
                                         tracked.consume()
                                         hoverOffset = tracked.position
                                         liveVersion++
+                                    } else {
+                                        // Pointer was released or canceled outside normal Release delivery
+                                        livePoints.clear()
+                                        activePointerId = null
+                                        liveVersion++
                                     }
                                 }
                             }
@@ -114,6 +120,9 @@ internal fun ComposePointerInkSurface(
                                 hoverOffset = null
                             }
                             PointerEventType.Press -> {
+                                if (ptrType == PointerType.Mouse && !event.buttons.isPrimaryPressed) {
+                                    continue
+                                }
                                 if (activePointerId == null) {
                                     val state = latestInkState
                                     val tool = if (ptrType == PointerType.Eraser) InkToolId.ERASER else state.effectiveTool
@@ -169,9 +178,8 @@ internal fun ComposePointerInkSurface(
                 val cx = last.x * size.width
                 val cy = last.y * density
                 val r = activeStrokeWidthDp * density * 0.55f
-                val ringColor = if (isDarkTheme) Color(0xFFFF8A80) else Color(0xFFD32F2F)
-                drawCircle(color = ringColor.copy(alpha = 0.16f), radius = r, center = Offset(cx, cy))
-                drawCircle(color = ringColor.copy(alpha = 0.72f), radius = r, center = Offset(cx, cy), style = Stroke(width = 1.5f * density))
+                drawCircle(color = eraserRingColor.copy(alpha = 0.16f), radius = r, center = Offset(cx, cy))
+                drawCircle(color = eraserRingColor.copy(alpha = 0.72f), radius = r, center = Offset(cx, cy), style = Stroke(width = 1.5f * density))
             } else {
                 with(InkBrushRenderer) {
                     drawRawStroke(
@@ -191,7 +199,7 @@ internal fun ComposePointerInkSurface(
             val tool = inkState.effectiveTool
             val r = (inkState.widthDpFor(tool) * density * 0.5f).coerceIn(4f * density, 24f * density)
             val ringColor = if (tool.isEraser) {
-                if (isDarkTheme) Color(0xFFFF8A80) else Color(0xFFD32F2F)
+                eraserRingColor
             } else {
                 InkColorPalette.resolve(inkState.activeColor, isDarkTheme)
             }

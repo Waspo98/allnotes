@@ -330,4 +330,43 @@ internal class WorkspaceEditorCoordinator(
         }
         scheduleAutoSync()
     }
+
+    fun toggleChecklistItem(blockId: String, itemId: String) {
+        val page = uiState.value.activePage ?: return
+        undoRedo.recordBeforeMutation(page.id, page.blocks, page.annotations)
+        repository.toggleChecklistItem(page.id, blockId, itemId)
+        syncState()
+        scheduleAutoSync()
+    }
+
+    fun addChecklistItem(blockId: String, text: String) {
+        val page = uiState.value.activePage ?: return
+        if (text.trim().isEmpty()) return
+        undoRedo.recordBeforeMutation(page.id, page.blocks, page.annotations)
+        repository.addChecklistItem(page.id, blockId, text)
+        syncState()
+        scheduleAutoSync()
+    }
+
+    fun insertAttachmentBlock(
+        fileName: String,
+        mimeType: String,
+        sizeBytes: Long,
+        dataBase64: String,
+        afterBlockId: String? = null,
+        caption: String = ""
+    ) {
+        insertBlock(
+            block = DocumentBlock.Attachment(
+                id = nextBlockId(),
+                fileName = fileName,
+                mimeType = mimeType,
+                sizeBytes = sizeBytes,
+                caption = caption,
+                dataBase64 = dataBase64
+            ),
+            afterBlockId = afterBlockId,
+            focusInserted = false
+        )
+    }
 }

@@ -534,23 +534,8 @@ class WorkspaceViewModel(
     }
 
     fun deleteBlock(blockId: String) = editorCoordinator.deleteBlock(blockId)
-
-    fun toggleChecklistItem(blockId: String, itemId: String) {
-        val page = _uiState.value.activePage ?: return
-        editorCoordinator.recordBeforeMutation(page.id, page.blocks, page.annotations)
-        repository.toggleChecklistItem(page.id, blockId, itemId)
-        syncStateFromRepository()
-        scheduleAutoSyncIfEnabled()
-    }
-
-    fun addChecklistItem(blockId: String, text: String) {
-        val page = _uiState.value.activePage ?: return
-        if (text.trim().isEmpty()) return
-        editorCoordinator.recordBeforeMutation(page.id, page.blocks, page.annotations)
-        repository.addChecklistItem(page.id, blockId, text)
-        syncStateFromRepository()
-        scheduleAutoSyncIfEnabled()
-    }
+    fun toggleChecklistItem(blockId: String, itemId: String) = editorCoordinator.toggleChecklistItem(blockId, itemId)
+    fun addChecklistItem(blockId: String, text: String) = editorCoordinator.addChecklistItem(blockId, text)
 
     fun addBulletListItem(blockId: String, text: String) {
         val clean = text.trim()
@@ -593,18 +578,7 @@ class WorkspaceViewModel(
         dataBase64: String,
         afterBlockId: String? = null,
         caption: String = ""
-    ) = insertBlock(
-        block = DocumentBlock.Attachment(
-            id = nextBlockId(),
-            fileName = fileName,
-            mimeType = mimeType,
-            sizeBytes = sizeBytes,
-            caption = caption,
-            dataBase64 = dataBase64
-        ),
-        afterBlockId = afterBlockId,
-        focusInserted = false
-    )
+    ) = editorCoordinator.insertAttachmentBlock(fileName, mimeType, sizeBytes, dataBase64, afterBlockId, caption)
 
     internal fun saveSyncAndAuthSettings(endpointUrl: String, useRemoteHttp: Boolean, authToken: String, autoSync: Boolean) {
         syncController.saveSettingsAndSync(endpointUrl, useRemoteHttp, authToken, autoSync)

@@ -7,6 +7,7 @@ import app.overbay.allnotes.model.DrawingBackgroundStyle
 import app.overbay.allnotes.model.InkColorToken
 import app.overbay.allnotes.model.InkEraserMode
 import app.overbay.allnotes.model.InkPoint
+import app.overbay.allnotes.model.InkPointCodec
 import app.overbay.allnotes.model.InkStroke
 import app.overbay.allnotes.model.InkToolId
 import app.overbay.allnotes.ui.ink.InkEraserEngine
@@ -89,17 +90,16 @@ internal class WorkspaceInkController(
         }
     }
 
-    fun setAnnotationOverlayActive(active: Boolean) {
-        if (uiState.value.inkState.isAnnotationOverlayActive == active) return
-        toggleAnnotationOverlay()
-    }
-
     fun toggleAnnotationsVisibility() {
         updateInkState { current ->
             val nextVisible = !current.areAnnotationsVisible
             current.copy(
                 areAnnotationsVisible = nextVisible,
-                isAnnotationOverlayActive = if (!nextVisible) false else current.isAnnotationOverlayActive
+                isAnnotationOverlayActive = when {
+                    !nextVisible -> false
+                    current.isInkToolbarVisible && current.activeDrawingBlockId == null -> true
+                    else -> current.isAnnotationOverlayActive
+                }
             )
         }
     }
@@ -330,7 +330,10 @@ internal class WorkspaceInkController(
             contentWidthDp = contentWidthDp,
             mode = mode,
             nextStrokeId = nextId,
-            strokeYOffsetDp = { stroke -> anchorYOffsetDpById[stroke.anchorBlockId] ?: 0f }
+            strokeYOffsetDp = { stroke ->
+                val anchorId = stroke.anchorBlockId ?: InkPointCodec.PAGE_HEADER_ANCHOR_ID
+                anchorYOffsetDpById[anchorId]
+            }
         )
         if (remaining === page.annotations) return
         editorCoordinator.recordBeforeMutation(page.id, page.blocks, page.annotations)

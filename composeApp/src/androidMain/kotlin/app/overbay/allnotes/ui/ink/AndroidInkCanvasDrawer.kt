@@ -5,6 +5,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
+import android.view.MotionEvent
+import androidx.input.motionprediction.MotionEventPredictor
 import app.overbay.allnotes.model.InkColorToken
 import app.overbay.allnotes.model.InkPoint
 import app.overbay.allnotes.model.InkToolId
@@ -53,8 +55,10 @@ internal class AndroidInkCanvasDrawer {
         style = Paint.Style.STROKE
     }
 
-    fun drawWetFrame(canvas: Canvas, frame: WetStrokeFrame) {
-        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+    fun drawWetFrame(canvas: Canvas, frame: WetStrokeFrame, clearCanvas: Boolean = true) {
+        if (clearCanvas) {
+            canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        }
         val combined = if (frame.predictedPoints.isEmpty()) {
             frame.realPoints
         } else {
@@ -192,5 +196,51 @@ internal class AndroidInkCanvasDrawer {
         canvas.drawCircle(0f, 0f, radiusPx, fillPaint)
         canvas.drawCircle(0f, 0f, radiusPx, hoverRingPaint)
         canvas.restore()
+    }
+}
+
+internal fun MotionEvent.extractInkPoint(pointerIndex: Int, widthPx: Float, density: Float): InkPoint {
+    val w = widthPx.coerceAtLeast(1f)
+    return InkPoint(
+        x = (getX(pointerIndex) / w).coerceIn(-0.1f, 1.1f),
+        y = getY(pointerIndex) / density,
+        pressure = getPressure(pointerIndex).coerceIn(0f, 1f),
+        tilt = getAxisValue(MotionEvent.AXIS_TILT, pointerIndex).coerceAtLeast(0f),
+        orientation = getOrientation(pointerIndex)
+    )
+}
+
+internal fun MotionEvent.extractHistoricalInkPoint(
+    pointerIndex: Int,
+    historyPos: Int,
+    widthPx: Float,
+    density: Float
+): InkPoint {
+    val w = widthPx.coerceAtLeast(1f)
+    return InkPoint(
+        x = (getHistoricalX(pointerIndex, historyPos) / w).coerceIn(-0.1f, 1.1f),
+        y = getHistoricalY(pointerIndex, historyPos) / density,
+        pressure = getHistoricalPressure(pointerIndex, historyPos).coerceIn(0f, 1f),
+        tilt = getHistoricalAxisValue(MotionEvent.AXIS_TILT, pointerIndex, historyPos).coerceAtLeast(0f),
+        orientation = getHistoricalOrientation(pointerIndex, historyPos)
+    )
+}
+
+internal fun MotionEventPredictor.extractPredictedInkPoints(
+    activePointerId: Int,
+    widthPx: Float,
+    density: Float
+): List<InkPoint> {
+    val predicted = runCatching { predict() }.getOrNull() ?: return emptyList()
+    return try {
+        val idx = predicted.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: 0
+        val out = ArrayList<InkPoint>(predicted.historySize + 1)
+        for (h in 0 until predicted.historySize) {
+            out.add(predicted.extractHistoricalInkPoint(idx, h, widthPx, density))
+        }
+        out.add(predicted.extractInkPoint(idx, widthPx, density))
+        out
+    } finally {
+        predicted.recycle()
     }
 }

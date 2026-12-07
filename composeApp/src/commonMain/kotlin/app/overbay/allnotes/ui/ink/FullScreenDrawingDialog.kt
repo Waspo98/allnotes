@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -168,8 +167,7 @@ fun FullScreenDrawingDialog(
                         PlatformInkSurface(
                             inkState = inkState,
                             isDarkTheme = isDark,
-                            contentWidthDp = canvasWidthDp,
-                            stylusOnly = true,
+                            stylusOnly = false, // Dedicated full-screen canvas has no scroll; allow finger sketching on phones too
                             onStrokeStarted = {},
                             onStrokeCommitted = { rawPoints, tool, color, widthDp, _ ->
                                 val simplified = InkPointCodec.simplify(rawPoints, canvasWidthDp)
@@ -193,9 +191,6 @@ fun FullScreenDrawingDialog(
                                         contentWidthDp = canvasWidthDp
                                     )
                                 )
-                            },
-                            onTempButtonEraserChanged = { pressed ->
-                                onAction(WorkspaceAction.SetTempButtonEraser(pressed))
                             },
                             modifier = Modifier.fillMaxSize()
                         )

@@ -194,13 +194,11 @@ internal object WorkspaceActionDispatcher {
             is WorkspaceAction.SetInkToolWidth -> vm.inkController.setToolWidth(action.tool, action.widthDp)
             is WorkspaceAction.SetInkEraserMode -> vm.inkController.setEraserMode(action.mode)
             WorkspaceAction.ToggleAnnotationOverlay -> vm.inkController.toggleAnnotationOverlay()
-            is WorkspaceAction.SetAnnotationOverlayActive -> vm.inkController.setAnnotationOverlayActive(action.active)
             WorkspaceAction.ToggleAnnotationsVisibility -> vm.inkController.toggleAnnotationsVisibility()
             is WorkspaceAction.SetInkToolbarVisible -> vm.inkController.setInkToolbarVisible(action.visible)
             is WorkspaceAction.SetActiveDrawingBlock -> vm.inkController.activateDrawingBlock(action.blockId)
             is WorkspaceAction.OpenFullScreenDrawing -> vm.inkController.openFullScreenDrawing(action.blockId)
             WorkspaceAction.CloseFullScreenDrawing -> vm.inkController.closeFullScreenDrawing()
-            is WorkspaceAction.SetTempButtonEraser -> vm.inkController.setTempButtonEraser(action.pressed)
             is WorkspaceAction.AppendDrawingStroke -> vm.inkController.appendDrawingStroke(
                 action.blockId, action.stroke, action.autoExpandToHeightDp
             )

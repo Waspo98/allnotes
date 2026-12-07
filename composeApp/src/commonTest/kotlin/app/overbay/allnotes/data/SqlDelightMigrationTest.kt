@@ -224,12 +224,33 @@ class SqlDelightMigrationTest {
     }
 
     @Test
-    fun migratingToSchemaV4PreservesPagesAndPersistsDrawingBlocksAndAnnotations() {
+    fun migratingFromSchemaV4ToV5PreservesPagesAndPersistsDrawingBlocksAndAnnotations() {
         val properties = Properties().apply { put("foreign_keys", "on") }
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, properties)
-        AllNotesDatabase.Schema.create(driver)
+
+        // Simulate a v4 production database (with note_section.is_pinned, before 4.sqm added annotations_json)
+        driver.execute(null, "PRAGMA foreign_keys = ON;", 0)
+        driver.execute(null, "CREATE TABLE workspace_meta (id INTEGER NOT NULL PRIMARY KEY DEFAULT 1, revision INTEGER NOT NULL DEFAULT 1, updated_at_epoch_ms INTEGER NOT NULL DEFAULT 0);", 0)
+        driver.execute(null, "CREATE TABLE notebook (id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, subtitle TEXT NOT NULL DEFAULT '', accent TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, updated_at_epoch_ms INTEGER NOT NULL DEFAULT 0);", 0)
+        driver.execute(null, "CREATE TABLE note_section (id TEXT PRIMARY KEY NOT NULL, notebook_id TEXT NOT NULL, title TEXT NOT NULL, accent TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, is_pinned INTEGER NOT NULL DEFAULT 0, updated_at_epoch_ms INTEGER NOT NULL DEFAULT 0, FOREIGN KEY (notebook_id) REFERENCES notebook(id) ON DELETE CASCADE);", 0)
+        driver.execute(null, "CREATE TABLE note_page (id TEXT PRIMARY KEY NOT NULL, section_id TEXT NOT NULL, parent_page_id TEXT, title TEXT NOT NULL, blocks_json TEXT NOT NULL, is_pinned INTEGER NOT NULL DEFAULT 0, updated_at_epoch_ms INTEGER NOT NULL DEFAULT 0, FOREIGN KEY (section_id) REFERENCES note_section(id) ON DELETE CASCADE, FOREIGN KEY (parent_page_id) REFERENCES note_page(id) ON DELETE SET NULL);", 0)
+        driver.execute(null, "CREATE TABLE deleted_entity (id TEXT NOT NULL, kind TEXT NOT NULL, deleted_at_epoch_ms INTEGER NOT NULL, PRIMARY KEY (id, kind));", 0)
+        driver.execute(null, "CREATE TABLE workspace_preferences (id INTEGER PRIMARY KEY NOT NULL DEFAULT 1, prefs_json TEXT NOT NULL);", 0)
+
+        driver.execute(null, "INSERT INTO workspace_meta(id, revision) VALUES (1, 9);", 0)
+        driver.execute(null, "INSERT INTO notebook(id, title, subtitle, accent, sort_order, updated_at_epoch_ms) VALUES ('nb-4', 'Work', '', 'INDIGO', 0, 1000);", 0)
+        driver.execute(null, "INSERT INTO note_section(id, notebook_id, title, accent, sort_order, is_pinned, updated_at_epoch_ms) VALUES ('sec-4', 'nb-4', 'Notes', 'TEAL', 0, 1, 1000);", 0)
+        driver.execute(null, """INSERT INTO note_page(id, section_id, parent_page_id, title, blocks_json, is_pinned, updated_at_epoch_ms) VALUES ('p-4', 'sec-4', NULL, 'Pre-Ink Note', '[{"type":"paragraph","id":"b1","text":"Keep me"}]', 0, 1000);""", 0)
+
+        AllNotesDatabase.Schema.migrate(driver, oldVersion = 4, newVersion = AllNotesDatabase.Schema.version)
 
         val store = SqlDelightNoteStore(AllNotesDatabase(driver))
+        val migrated = store.loadSnapshot()
+        assertNotNull(migrated)
+        val migratedPage = migrated.pages.single()
+        assertEquals("Pre-Ink Note", migratedPage.title)
+        assertTrue(migratedPage.annotations.isEmpty(), "Migrated v4 pages should default to empty annotations")
+
         val drawingStroke = InkStroke(
             id = "stk-mig",
             tool = InkToolId.PENCIL,
@@ -245,9 +266,8 @@ class SqlDelightMigrationTest {
             anchorBlockId = "blk-draw",
             packedPoints = InkPointCodec.encode(listOf(InkPoint(0.2f, 12f), InkPoint(0.75f, 14f)))
         )
-        val snap = app.overbay.allnotes.data.SampleWorkspaceFactory.createStarterSnapshot()
-        val firstPage = snap.pages.first().copy(
-            blocks = snap.pages.first().blocks + DocumentBlock.Drawing(
+        val updatedPage = migratedPage.copy(
+            blocks = migratedPage.blocks + DocumentBlock.Drawing(
                 id = "blk-draw",
                 heightDp = 320f,
                 background = DrawingBackgroundStyle.DOTTED,
@@ -255,11 +275,11 @@ class SqlDelightMigrationTest {
             ),
             annotations = listOf(pageAnnotation)
         )
-        store.saveSnapshot(snap.copy(pages = listOf(firstPage) + snap.pages.drop(1)))
+        store.saveSnapshot(migrated.copy(pages = listOf(updatedPage), revision = 10L))
 
         val reloaded = store.loadSnapshot()
         assertNotNull(reloaded)
-        val reloadedPage = reloaded.pages.first { it.id == firstPage.id }
+        val reloadedPage = reloaded.pages.single()
         val reloadedDrawing = reloadedPage.blocks.filterIsInstance<DocumentBlock.Drawing>().single()
         assertEquals(DrawingBackgroundStyle.DOTTED, reloadedDrawing.background)
         assertEquals(320f, reloadedDrawing.heightDp)
