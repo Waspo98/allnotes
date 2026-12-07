@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import app.overbay.allnotes.model.DocumentBlock
 import app.overbay.allnotes.model.DrawingBackgroundStyle
 import app.overbay.allnotes.model.InkColorToken
 import app.overbay.allnotes.model.InkPoint
@@ -97,7 +98,7 @@ object InkBrushRenderer {
     fun DrawScope.drawPaperBackground(
         style: DrawingBackgroundStyle,
         lineColor: Color,
-        spacingDp: Float = 24f
+        spacingDp: Float = DocumentBlock.Drawing.DEFAULT_BACKGROUND_SPACING_DP
     ) {
         if (style == DrawingBackgroundStyle.BLANK) return
         val stepPx = (spacingDp * density).coerceAtLeast(12f)

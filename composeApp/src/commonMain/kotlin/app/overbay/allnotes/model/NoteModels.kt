@@ -229,10 +229,14 @@ sealed interface DocumentBlock {
         override val id: String,
         val heightDp: Float = 260f,
         val background: DrawingBackgroundStyle = DrawingBackgroundStyle.BLANK,
-        val backgroundSpacingDp: Float = 24f,
+        val backgroundSpacingDp: Float = DEFAULT_BACKGROUND_SPACING_DP,
         val strokes: List<InkStroke> = emptyList(),
         val caption: String = ""
-    ) : DocumentBlock
+    ) : DocumentBlock {
+        companion object {
+            const val DEFAULT_BACKGROUND_SPACING_DP = 24f
+        }
+    }
 }
 
 @Serializable

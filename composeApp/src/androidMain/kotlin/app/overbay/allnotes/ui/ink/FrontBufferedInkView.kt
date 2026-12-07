@@ -2,13 +2,11 @@ package app.overbay.allnotes.ui.ink
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Canvas
 import android.graphics.PixelFormat
 import android.os.Build
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.SurfaceView
-import android.view.View
 import android.widget.FrameLayout
 import androidx.input.motionprediction.MotionEventPredictor
 import app.overbay.allnotes.model.InkColorToken
@@ -30,10 +28,7 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
     var inkState: InkToolState = InkToolState()
         set(value) {
             field = value
-            if (!value.showHoverCursor && hoverState != null) {
-                hoverState = null
-                hoverAndFallbackOverlay.invalidate()
-            }
+            overlayView.showHoverCursor = value.showHoverCursor
         }
     var isDarkTheme: Boolean = false
     var stylusOnly: Boolean = true
@@ -49,8 +44,8 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
     var onEraseCommitted: (eraserPoints: List<InkPoint>, eraserRadiusDp: Float) -> Unit = { _, _ -> }
 
     private val density: Float = resources.displayMetrics.density
-    private val uiOverlayDrawer = AndroidInkCanvasDrawer()
     private val motionPredictor: MotionEventPredictor = MotionEventPredictor.newInstance(this)
+    private val overlayView = FrontBufferedOverlayView(context, density)
     private val layerBridge: FrontBufferedLayerBridge
 
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
@@ -58,26 +53,10 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
     private var activeColorForStroke: InkColorToken = InkColorToken.AUTO_INK
     private var activeWidthDpForStroke: Float = InkToolId.PEN.defaultWidthDp
     private var strokeStartYDp: Float = 0f
-    private var lastDrawnMidX: Float = 0f
-    private var lastDrawnMidY: Float = 0f
-    private var lastConfirmedPoint: InkPoint? = null
+    private val deltaTracker = WetStrokeDeltaTracker()
     private val liveRealPoints = ArrayList<InkPoint>(128)
-    private var fallbackWetFrame: WetStrokeFrame? = null
-    private var eraserCursorState: EraserCursorState? = null
+    private var frontBufferHasInk: Boolean = false
     private var lastPrimaryButtonDown: Boolean = false
-    private var hoverState: HoverCursorState? = null
-
-    private val hoverAndFallbackOverlay = object : View(context) {
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            // Never use PorterDuff.Mode.CLEAR on a regular View canvas (paints opaque black under HW accel)
-            fallbackWetFrame?.let { uiOverlayDrawer.drawWetFrame(canvas, it, clearCanvas = false) }
-            eraserCursorState?.let { uiOverlayDrawer.drawEraserCursor(canvas, it, density) }
-            if (inkState.showHoverCursor) {
-                hoverState?.let { uiOverlayDrawer.drawHoverCursor(canvas, it, density) }
-            }
-        }
-    }
 
     init {
         setWillNotDraw(true)
@@ -95,13 +74,7 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
             surfaceView = sv,
             isStrokeInProgress = { activePointerId != MotionEvent.INVALID_POINTER_ID }
         )
-        addView(
-            hoverAndFallbackOverlay.apply {
-                isClickable = false
-                isFocusable = false
-            },
-            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-        )
+        addView(overlayView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
     fun onDryStrokesUpdated(dryStrokesKey: Any) = layerBridge.onDryStrokesUpdated(dryStrokesKey)
@@ -124,32 +97,23 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
         PlatformStylusBridge.notifyStylusActivity()
         syncPrimaryStylusButton(event)
         if (!inkState.showHoverCursor) {
-            if (hoverState != null) {
-                hoverState = null
-                hoverAndFallbackOverlay.invalidate()
-            }
+            overlayView.clearHover()
             return true
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
                 val effectiveTool = resolveEffectiveTool(event, 0)
-                hoverState = HoverCursorState(
-                    xPx = event.x,
-                    yPx = event.y,
-                    tilt = event.getAxisValue(MotionEvent.AXIS_TILT, 0),
-                    orientation = event.getOrientation(0),
-                    distance = event.getAxisValue(MotionEvent.AXIS_DISTANCE, 0),
+                overlayView.showHoverCursor(
+                    event = event,
                     tool = effectiveTool,
                     colorToken = inkState.activeColor,
                     widthDp = inkState.widthDpFor(effectiveTool),
                     isDark = isDarkTheme
                 )
-                hoverAndFallbackOverlay.invalidate()
                 return true
             }
             MotionEvent.ACTION_HOVER_EXIT -> {
-                hoverState = null
-                hoverAndFallbackOverlay.invalidate()
+                overlayView.clearHover()
                 return true
             }
         }
@@ -189,7 +153,7 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
                     syncPrimaryStylusButton(event)
                 }
                 if (activePointerId != MotionEvent.INVALID_POINTER_ID) return true
-                if ((stylusOnly && !isStylus) || isPalmCanceled(event)) return false
+                if ((stylusOnly && !isStylus) || event.isPalmCanceled()) return false
                 startStroke(event, actionIdx, isStylus)
                 return true
             }
@@ -198,9 +162,12 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
                 val trackedIdx = event.findPointerIndex(activePointerId)
                 if (trackedIdx < 0) return false
                 val isStylus = isStylusToolType(event.getToolType(trackedIdx))
-                if (stylusOnly && !isStylus) return false
+                if (stylusOnly && !isStylus) {
+                    cancelActiveStroke()
+                    return false
+                }
                 if (isStylus) syncPrimaryStylusButton(event)
-                if (isPalmCanceled(event)) {
+                if (event.isPalmCanceled()) {
                     cancelActiveStroke()
                     return true
                 }
@@ -214,7 +181,7 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
                 if (action == MotionEvent.ACTION_POINTER_UP && event.getPointerId(actionIdx) != activePointerId) {
                     return true
                 }
-                if (isPalmCanceled(event)) {
+                if (event.isPalmCanceled()) {
                     cancelActiveStroke()
                     return true
                 }
@@ -241,10 +208,7 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
     private fun startStroke(event: MotionEvent, pointerIdx: Int, isStylus: Boolean) {
         if (isStylus) runCatching { requestUnbufferedDispatch(event) }
         parent?.requestDisallowInterceptTouchEvent(true)
-        if (hoverState != null) {
-            hoverState = null
-            hoverAndFallbackOverlay.invalidate()
-        }
+        overlayView.clearHover()
 
         val w = width.toFloat().coerceAtLeast(1f)
         activePointerId = event.getPointerId(pointerIdx)
@@ -255,23 +219,12 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
 
         val firstPt = event.extractInkPoint(pointerIdx, w, density)
         strokeStartYDp = firstPt.y
-        lastConfirmedPoint = firstPt
-        lastDrawnMidX = firstPt.x * w
-        lastDrawnMidY = firstPt.y * density
+        frontBufferHasInk = false
         liveRealPoints.add(firstPt)
         onStrokeStarted()
 
-        if (activeToolForStroke.isEraser) {
-            updateEraserOverlay(firstPt, w)
-            return
-        }
-
-        val delta = WetStrokeDelta(
-            isStartDot = true,
-            startMidX = lastDrawnMidX,
-            startMidY = lastDrawnMidY,
-            prevPoint = firstPt,
-            newPoints = emptyList(),
+        val startDelta = deltaTracker.begin(
+            firstPoint = firstPt,
             tool = activeToolForStroke,
             colorToken = activeColorForStroke,
             widthDp = activeWidthDpForStroke,
@@ -279,22 +232,41 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
             density = density,
             contentWidthPx = w
         )
-        if (layerBridge.renderDelta(delta)) {
-            if (fallbackWetFrame != null) {
-                fallbackWetFrame = null
-                hoverAndFallbackOverlay.invalidate()
-            }
+        if (activeToolForStroke.isEraser) {
+            overlayView.showEraserCursor(firstPt, w, activeWidthDpForStroke, isDarkTheme)
+            return
+        }
+
+        if (layerBridge.renderDelta(startDelta)) {
+            frontBufferHasInk = true
+            overlayView.clearFallbackWet()
         } else {
             motionPredictor.record(event)
-            renderFallbackWet(predicted = emptyList(), widthPx = w)
+            overlayView.showFallbackWet(
+                points = ArrayList(liveRealPoints),
+                predicted = emptyList(),
+                tool = activeToolForStroke,
+                colorToken = activeColorForStroke,
+                widthDp = activeWidthDpForStroke,
+                isDark = isDarkTheme,
+                widthPx = w
+            )
         }
     }
 
     private fun appendMovePoints(event: MotionEvent, trackedIdx: Int) {
         val liveTool = resolveEffectiveTool(event, trackedIdx)
         if (liveTool != activeToolForStroke && liveRealPoints.size <= 2) {
+            val switchedToEraser = !activeToolForStroke.isEraser && liveTool.isEraser
             activeToolForStroke = liveTool
             activeWidthDpForStroke = inkState.widthDpFor(liveTool)
+            if (switchedToEraser) {
+                if (frontBufferHasInk) {
+                    frontBufferHasInk = false
+                    layerBridge.cancelActive()
+                }
+                overlayView.clearFallbackWet()
+            }
         }
 
         val w = width.toFloat().coerceAtLeast(1f)
@@ -306,71 +278,36 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
         liveRealPoints.addAll(deltaPoints)
 
         if (activeToolForStroke.isEraser) {
-            updateEraserOverlay(deltaPoints.last(), w)
+            overlayView.showEraserCursor(deltaPoints.last(), w, activeWidthDpForStroke, isDarkTheme)
             return
         }
 
         if (layerBridge.isAvailable()) {
-            val prevPt = lastConfirmedPoint ?: deltaPoints.first()
-            val startX = lastDrawnMidX
-            val startY = lastDrawnMidY
-            var cursorPt = prevPt
-            var nextMidX = startX
-            var nextMidY = startY
-            for (i in deltaPoints.indices) {
-                val p1 = deltaPoints[i]
-                nextMidX = (cursorPt.x + p1.x) * 0.5f * w
-                nextMidY = (cursorPt.y + p1.y) * 0.5f * density
-                cursorPt = p1
-            }
-            lastDrawnMidX = nextMidX
-            lastDrawnMidY = nextMidY
-            lastConfirmedPoint = cursorPt
-
-            layerBridge.renderDelta(
-                WetStrokeDelta(
-                    isStartDot = false,
-                    startMidX = startX,
-                    startMidY = startY,
-                    prevPoint = prevPt,
-                    newPoints = deltaPoints,
-                    tool = activeToolForStroke,
-                    colorToken = activeColorForStroke,
-                    widthDp = activeWidthDpForStroke,
-                    isDark = isDarkTheme,
-                    density = density,
-                    contentWidthPx = w
-                )
+            val delta = deltaTracker.append(
+                deltaPoints = deltaPoints,
+                tool = activeToolForStroke,
+                colorToken = activeColorForStroke,
+                widthDp = activeWidthDpForStroke,
+                isDark = isDarkTheme,
+                density = density,
+                contentWidthPx = w
             )
+            if (layerBridge.renderDelta(delta)) {
+                frontBufferHasInk = true
+            }
         } else {
             motionPredictor.record(event)
             val predicted = motionPredictor.extractPredictedInkPoints(activePointerId, w, density)
-            renderFallbackWet(predicted = predicted, widthPx = w)
+            overlayView.showFallbackWet(
+                points = ArrayList(liveRealPoints),
+                predicted = predicted,
+                tool = activeToolForStroke,
+                colorToken = activeColorForStroke,
+                widthDp = activeWidthDpForStroke,
+                isDark = isDarkTheme,
+                widthPx = w
+            )
         }
-    }
-
-    private fun updateEraserOverlay(point: InkPoint, widthPx: Float) {
-        eraserCursorState = EraserCursorState(
-            xPx = point.x * widthPx,
-            yPx = point.y * density,
-            radiusPx = activeWidthDpForStroke * density * 0.55f,
-            isDark = isDarkTheme
-        )
-        hoverAndFallbackOverlay.invalidate()
-    }
-
-    private fun renderFallbackWet(predicted: List<InkPoint>, widthPx: Float) {
-        fallbackWetFrame = WetStrokeFrame(
-            realPoints = ArrayList(liveRealPoints),
-            predictedPoints = predicted,
-            tool = activeToolForStroke,
-            colorToken = activeColorForStroke,
-            widthDp = activeWidthDpForStroke,
-            isDark = isDarkTheme,
-            density = density,
-            contentWidthPx = widthPx
-        )
-        hoverAndFallbackOverlay.invalidate()
     }
 
     private fun commitActiveStroke() {
@@ -381,15 +318,16 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
         val startYDp = strokeStartYDp
         val w = width.toFloat().coerceAtLeast(1f)
 
+        val hadFrontBufferInk = frontBufferHasInk
+        frontBufferHasInk = false
         liveRealPoints.clear()
-        lastConfirmedPoint = null
+        deltaTracker.clear()
         activePointerId = MotionEvent.INVALID_POINTER_ID
         parent?.requestDisallowInterceptTouchEvent(false)
 
         if (tool.isEraser) {
-            eraserCursorState = null
-            fallbackWetFrame = null
-            hoverAndFallbackOverlay.invalidate()
+            if (hadFrontBufferInk) layerBridge.cancelActive() else layerBridge.flushDeferredClearIfIdle()
+            overlayView.clearStrokeOverlays()
             if (committed.isNotEmpty()) onEraseCommitted(committed, widthDp * 0.55f)
             return
         }
@@ -406,29 +344,23 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
             )
         } else null
         layerBridge.commitWithBridge(bridgeFrame)
-
-        fallbackWetFrame = null
-        hoverAndFallbackOverlay.invalidate()
+        overlayView.clearStrokeOverlays()
         if (committed.isNotEmpty()) {
             onStrokeCommitted(committed, tool, color, widthDp, startYDp)
         }
     }
 
     private fun cancelActiveStroke() {
-        val wasEraser = activeToolForStroke.isEraser
+        val hadFrontBufferInk = frontBufferHasInk
+        frontBufferHasInk = false
         liveRealPoints.clear()
-        lastConfirmedPoint = null
+        deltaTracker.clear()
         activePointerId = MotionEvent.INVALID_POINTER_ID
         parent?.requestDisallowInterceptTouchEvent(false)
 
-        if (!wasEraser) layerBridge.cancelActive()
-        eraserCursorState = null
-        fallbackWetFrame = null
-        hoverAndFallbackOverlay.invalidate()
+        if (hadFrontBufferInk) layerBridge.cancelActive() else layerBridge.flushDeferredClearIfIdle()
+        overlayView.clearStrokeOverlays()
     }
-
-    private fun isStylusToolType(toolType: Int): Boolean =
-        toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
 
     private fun syncPrimaryStylusButton(event: MotionEvent) {
         val primaryPressed = (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
@@ -443,8 +375,4 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
         if ((event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0) return InkToolId.ERASER
         return inkState.effectiveTool
     }
-
-    private fun isPalmCanceled(event: MotionEvent): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            (event.flags and MotionEvent.FLAG_CANCELED) != 0
 }

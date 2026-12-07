@@ -96,7 +96,9 @@ fun DocumentBlockView(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) {
-                        if (!isActive) {
+                        if (block is DocumentBlock.Drawing && !inkState.shouldRejectFingerInk) {
+                            onAction(WorkspaceAction.SetActiveDrawingBlock(block.id))
+                        } else if (!isActive) {
                             onAction(WorkspaceAction.SetActiveBlock(block.id))
                         }
                     }

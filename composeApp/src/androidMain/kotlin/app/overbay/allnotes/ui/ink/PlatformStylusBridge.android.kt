@@ -27,9 +27,6 @@ actual object PlatformStylusBridge {
     @Volatile
     private var lastPersistedTool: InkToolId? = null
 
-    @Volatile
-    private var inputManagerRef: InputManager? = null
-
     private val inputListenerRegistered = AtomicBoolean(false)
 
     @Volatile
@@ -60,7 +57,6 @@ actual object PlatformStylusBridge {
         prefs.edit().putString(ACTIVE_TOOL_PREF_KEY, pending.prefKey).apply()
 
         val im = appCtx.getSystemService(Context.INPUT_SERVICE) as? InputManager ?: return
-        inputManagerRef = im
         refreshConnectedStylusDevices(im, resetSessionOnDisconnect = false)
         if (inputListenerRegistered.compareAndSet(false, true)) {
             im.registerInputDeviceListener(
@@ -144,7 +140,14 @@ actual object PlatformStylusBridge {
     }
 
     fun emitCharger(attached: Boolean, gesture: String) {
-        notifyStylusActivity()
+        if (!attached) {
+            notifyStylusActivity()
+        } else {
+            // Docking the pen releases the session-only fallback lock while preserving real
+            // paired Bluetooth/external stylus detection if the OS still reports it connected.
+            sessionStylusSeen = false
+            _isStylusConnected.value = externalStylusConnected
+        }
         _hardwareEvents.tryEmit(StylusHardwareEvent.Charger(attached = attached, gesture = gesture))
     }
 

@@ -397,7 +397,7 @@ internal class WorkspaceInkController(
         const val MIN_DRAWING_SPACING_DP = 12f
         const val MAX_DRAWING_SPACING_DP = 64f
         const val DRAWING_SPACING_STEP_DP = 4f
-        const val DEFAULT_DRAWING_SPACING_DP = 24f
+        const val DEFAULT_DRAWING_SPACING_DP = DocumentBlock.Drawing.DEFAULT_BACKGROUND_SPACING_DP
         private const val PRIMARY_BUTTON_DEDUPE_MS = 350L
     }
 }

@@ -26,6 +26,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.serialization.json.Json
 
 private class FakeInkStorage : NoteStorageBackend {
     var saved: WorkspaceSnapshot? = null
@@ -408,5 +409,20 @@ class InkEngineAndStylusTest {
         // User can also manually disable finger drawing even without a stylus
         vm.dispatch(WorkspaceAction.SetAllowFingerDrawing(false))
         assertTrue(vm.uiState.value.inkState.shouldRejectFingerInk)
+    }
+
+    @Test
+    fun legacyJsonWithoutNewInkFieldsDecodesWithSafeDefaults() {
+        val json = Json { ignoreUnknownKeys = true }
+        val legacyPrefsJson = """{"useDynamicColor":true,"autoShowInkToolbarOnPenDetach":false}"""
+        val decodedPrefs = json.decodeFromString<WorkspacePreferences>(legacyPrefsJson)
+        assertFalse(decodedPrefs.showStylusHoverCursor)
+        assertTrue(decodedPrefs.allowFingerDrawing)
+        assertFalse(decodedPrefs.autoShowInkToolbarOnPenDetach)
+
+        val legacyDrawingJson = """{"type":"drawing","id":"drw-legacy","heightDp":300.0,"background":"GRID"}"""
+        val decodedBlock = json.decodeFromString<DocumentBlock>(legacyDrawingJson) as DocumentBlock.Drawing
+        assertEquals(DocumentBlock.Drawing.DEFAULT_BACKGROUND_SPACING_DP, decodedBlock.backgroundSpacingDp)
+        assertEquals(DrawingBackgroundStyle.GRID, decodedBlock.background)
     }
 }

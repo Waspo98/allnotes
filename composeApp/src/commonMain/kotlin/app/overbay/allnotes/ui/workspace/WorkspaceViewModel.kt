@@ -14,6 +14,7 @@ import app.overbay.allnotes.model.ThemeMode
 import app.overbay.allnotes.model.WorkspaceSnapshot
 import app.overbay.allnotes.ui.editor.spans.FontColorOption
 import app.overbay.allnotes.ui.editor.spans.RichSpanEngine
+import app.overbay.allnotes.ui.ink.InkToolState
 import app.overbay.allnotes.ui.ink.PlatformStylusBridge
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
@@ -117,7 +118,7 @@ class WorkspaceViewModel(
             syncEndpointUrl = prefs.syncEndpointUrl.ifBlank { repository.currentSyncEndpoint },
             useRemoteHttpSync = prefs.useRemoteHttpSync,
             preferences = prefs,
-            inkState = app.overbay.allnotes.ui.ink.InkToolState(
+            inkState = InkToolState(
                 showHoverCursor = prefs.showStylusHoverCursor,
                 allowFingerDrawing = prefs.allowFingerDrawing,
                 isStylusConnected = PlatformStylusBridge.isStylusConnected.value

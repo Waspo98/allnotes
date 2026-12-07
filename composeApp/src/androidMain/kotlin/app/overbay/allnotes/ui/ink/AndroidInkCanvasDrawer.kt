@@ -93,15 +93,11 @@ internal class AndroidInkCanvasDrawer {
         val baseRgb = argb and 0x00FFFFFF
 
         if (delta.isStartDot) {
+            if (delta.tool == InkToolId.HIGHLIGHTER) return
             val pt = delta.prevPoint
-            if (delta.tool == InkToolId.HIGHLIGHTER) {
-                fillPaint.color = (0x4D shl 24) or baseRgb
-                canvas.drawCircle(pt.x * widthPx, pt.y * density, baseWidthPx.coerceAtLeast(4f) * 0.5f, fillPaint)
-            } else {
-                val style = InkBrushRenderer.computeSegmentStyle(delta.tool, baseWidthPx, pt, pt, 1f, 0f)
-                fillPaint.color = ((style.alpha * 255f).toInt().coerceIn(0, 255) shl 24) or baseRgb
-                canvas.drawCircle(pt.x * widthPx, pt.y * density, style.strokeWidthPx * 0.5f, fillPaint)
-            }
+            val style = InkBrushRenderer.computeSegmentStyle(delta.tool, baseWidthPx, pt, pt, 1f, 0f)
+            fillPaint.color = ((style.alpha * 255f).toInt().coerceIn(0, 255) shl 24) or baseRgb
+            canvas.drawCircle(pt.x * widthPx, pt.y * density, style.strokeWidthPx * 0.5f, fillPaint)
             return
         }
 
