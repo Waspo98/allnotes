@@ -342,4 +342,71 @@ class InkEngineAndStylusTest {
         assertTrue(vm.uiState.value.inkState.areAnnotationsVisible)
         assertTrue(vm.uiState.value.inkState.isAnnotationOverlayActive)
     }
+
+    @Test
+    fun drawingSpacingClampsAndSupportsUndoRedo() {
+        val repo = NoteRepository(storage = FakeInkStorage(), persistOnBackground = false)
+        val vm = WorkspaceViewModel(repository = repo, coroutineDispatcher = UnconfinedTestDispatcher())
+
+        vm.dispatch(WorkspaceAction.InsertDrawing())
+        val block = vm.uiState.value.activePage?.blocks?.filterIsInstance<DocumentBlock.Drawing>()?.first()!!
+        assertEquals(WorkspaceInkController.DEFAULT_DRAWING_SPACING_DP, block.backgroundSpacingDp)
+
+        vm.dispatch(WorkspaceAction.SetDrawingBackground(block.id, DrawingBackgroundStyle.GRID))
+        vm.dispatch(WorkspaceAction.SetDrawingBackgroundSpacing(block.id, 32f))
+        assertEquals(
+            32f,
+            (vm.uiState.value.activePage?.blocks?.first { it.id == block.id } as DocumentBlock.Drawing).backgroundSpacingDp
+        )
+
+        // Clamp upper and lower bounds
+        vm.dispatch(WorkspaceAction.SetDrawingBackgroundSpacing(block.id, 200f))
+        assertEquals(
+            WorkspaceInkController.MAX_DRAWING_SPACING_DP,
+            (vm.uiState.value.activePage?.blocks?.first { it.id == block.id } as DocumentBlock.Drawing).backgroundSpacingDp
+        )
+        vm.dispatch(WorkspaceAction.SetDrawingBackgroundSpacing(block.id, 2f))
+        assertEquals(
+            WorkspaceInkController.MIN_DRAWING_SPACING_DP,
+            (vm.uiState.value.activePage?.blocks?.first { it.id == block.id } as DocumentBlock.Drawing).backgroundSpacingDp
+        )
+
+        // Undo reverts spacing cleanly
+        vm.dispatch(WorkspaceAction.Undo)
+        assertEquals(
+            WorkspaceInkController.MAX_DRAWING_SPACING_DP,
+            (vm.uiState.value.activePage?.blocks?.first { it.id == block.id } as DocumentBlock.Drawing).backgroundSpacingDp
+        )
+    }
+
+    @Test
+    fun hoverCursorDefaultsOffAndPairedStylusAlwaysBlocksFingerAnnotation() {
+        val storage = FakeInkStorage()
+        val repo = NoteRepository(storage = storage, persistOnBackground = false)
+        val vm = WorkspaceViewModel(repository = repo, coroutineDispatcher = UnconfinedTestDispatcher())
+
+        // Hover cursor defaults OFF
+        assertFalse(vm.uiState.value.preferences.showStylusHoverCursor)
+        assertFalse(vm.uiState.value.inkState.showHoverCursor)
+        vm.dispatch(WorkspaceAction.SetShowStylusHoverCursor(true))
+        assertTrue(vm.uiState.value.preferences.showStylusHoverCursor)
+        assertTrue(vm.uiState.value.inkState.showHoverCursor)
+
+        // Finger drawing defaults ON when no stylus is connected
+        assertTrue(vm.uiState.value.preferences.allowFingerDrawing)
+        assertFalse(vm.uiState.value.inkState.isStylusConnected)
+        assertFalse(vm.uiState.value.inkState.shouldRejectFingerInk)
+
+        // As soon as a stylus is connected/paired, finger ink is strictly rejected
+        vm.inkController.setStylusConnected(true)
+        assertTrue(vm.uiState.value.inkState.shouldRejectFingerInk)
+
+        // When stylus disconnects, finger ink is allowed again
+        vm.inkController.setStylusConnected(false)
+        assertFalse(vm.uiState.value.inkState.shouldRejectFingerInk)
+
+        // User can also manually disable finger drawing even without a stylus
+        vm.dispatch(WorkspaceAction.SetAllowFingerDrawing(false))
+        assertTrue(vm.uiState.value.inkState.shouldRejectFingerInk)
+    }
 }

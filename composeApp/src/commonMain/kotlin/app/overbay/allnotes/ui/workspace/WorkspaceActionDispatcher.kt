@@ -207,6 +207,7 @@ internal object WorkspaceActionDispatcher {
             )
             is WorkspaceAction.ResizeDrawingBlock -> vm.inkController.resizeDrawingBlock(action.blockId, action.newHeightDp)
             is WorkspaceAction.SetDrawingBackground -> vm.inkController.setDrawingBackground(action.blockId, action.background)
+            is WorkspaceAction.SetDrawingBackgroundSpacing -> vm.inkController.setDrawingBackgroundSpacing(action.blockId, action.spacingDp)
             is WorkspaceAction.ClearDrawingBlock -> vm.inkController.clearDrawingBlock(action.blockId)
             is WorkspaceAction.AppendPageAnnotationStroke -> vm.inkController.appendPageAnnotationStroke(action.stroke)
             is WorkspaceAction.ErasePageAnnotations -> vm.inkController.erasePageAnnotations(
@@ -214,6 +215,8 @@ internal object WorkspaceActionDispatcher {
             )
             WorkspaceAction.ClearPageAnnotations -> vm.inkController.clearPageAnnotations()
             is WorkspaceAction.SetAutoShowInkToolbarOnPenDetach -> vm.inkController.setAutoShowInkToolbarOnPenDetach(action.enabled)
+            is WorkspaceAction.SetShowStylusHoverCursor -> vm.inkController.setShowStylusHoverCursor(action.enabled)
+            is WorkspaceAction.SetAllowFingerDrawing -> vm.inkController.setAllowFingerDrawing(action.enabled)
             is WorkspaceAction.RequestPageScroll -> vm.updateUiState {
                 it.copy(pageScrollRequest = PageScrollRequest(action.direction, vm.nextFocusToken()))
             }

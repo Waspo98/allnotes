@@ -232,6 +232,20 @@ internal class WorkspaceInkController(
         repository.updatePreferences { it.copy(autoShowInkToolbarOnPenDetach = enabled) }
     }
 
+    fun setShowStylusHoverCursor(enabled: Boolean) {
+        repository.updatePreferences { it.copy(showStylusHoverCursor = enabled) }
+        updateInkState { it.copy(showHoverCursor = enabled) }
+    }
+
+    fun setAllowFingerDrawing(enabled: Boolean) {
+        repository.updatePreferences { it.copy(allowFingerDrawing = enabled) }
+        updateInkState { it.copy(allowFingerDrawing = enabled) }
+    }
+
+    fun setStylusConnected(connected: Boolean) {
+        updateInkState { if (it.isStylusConnected == connected) it else it.copy(isStylusConnected = connected) }
+    }
+
     fun insertDrawingBlock(afterBlockId: String? = null) {
         val drawingId = nextId()
         val block = DocumentBlock.Drawing(
@@ -294,6 +308,17 @@ internal class WorkspaceInkController(
         editorCoordinator.mutateActivePageBlocks(keepBlockActive = blockId, debounced = false) { blocks ->
             blocks.map { block ->
                 if (block.id == blockId && block is DocumentBlock.Drawing) block.copy(background = background) else block
+            }
+        }
+    }
+
+    fun setDrawingBackgroundSpacing(blockId: String, spacingDp: Float) {
+        val clamped = spacingDp.coerceIn(MIN_DRAWING_SPACING_DP, MAX_DRAWING_SPACING_DP)
+        editorCoordinator.mutateActivePageBlocks(keepBlockActive = blockId, debounced = false) { blocks ->
+            blocks.map { block ->
+                if (block.id == blockId && block is DocumentBlock.Drawing) {
+                    block.copy(backgroundSpacingDp = clamped)
+                } else block
             }
         }
     }
@@ -369,6 +394,10 @@ internal class WorkspaceInkController(
     companion object {
         const val MIN_DRAWING_HEIGHT_DP = 140f
         const val MAX_DRAWING_HEIGHT_DP = 2400f
+        const val MIN_DRAWING_SPACING_DP = 12f
+        const val MAX_DRAWING_SPACING_DP = 64f
+        const val DRAWING_SPACING_STEP_DP = 4f
+        const val DEFAULT_DRAWING_SPACING_DP = 24f
         private const val PRIMARY_BUTTON_DEDUPE_MS = 350L
     }
 }

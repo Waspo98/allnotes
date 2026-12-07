@@ -21,6 +21,7 @@ expect fun PlatformInkSurface(
     inkState: InkToolState,
     isDarkTheme: Boolean,
     stylusOnly: Boolean,
+    dryStrokesKey: Any = Unit,
     onStrokeStarted: () -> Unit,
     onStrokeCommitted: (
         points: List<InkPoint>,

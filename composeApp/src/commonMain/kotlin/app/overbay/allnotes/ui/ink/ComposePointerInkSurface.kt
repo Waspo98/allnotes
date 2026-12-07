@@ -195,7 +195,7 @@ internal fun ComposePointerInkSurface(
         }
 
         val hover = hoverOffset
-        if (hover != null && livePoints.isEmpty()) {
+        if (inkState.showHoverCursor && hover != null && livePoints.isEmpty()) {
             val tool = inkState.effectiveTool
             val r = (inkState.widthDpFor(tool) * density * 0.5f).coerceIn(4f * density, 24f * density)
             val ringColor = if (tool.isEraser) {

@@ -102,7 +102,8 @@ fun PageAnnotationOverlay(
             PlatformInkSurface(
                 inkState = inkState,
                 isDarkTheme = isDark,
-                stylusOnly = true,
+                stylusOnly = inkState.shouldRejectFingerInk,
+                dryStrokesKey = page.annotations,
                 onStrokeStarted = {},
                 onStrokeCommitted = { rawPoints, tool, color, widthDp, startYDp ->
                     val startYPx = with(density) { startYDp.dp.toPx() }

@@ -12,6 +12,7 @@ actual fun PlatformInkSurface(
     inkState: InkToolState,
     isDarkTheme: Boolean,
     stylusOnly: Boolean,
+    dryStrokesKey: Any,
     onStrokeStarted: () -> Unit,
     onStrokeCommitted: (
         points: List<InkPoint>,
@@ -35,6 +36,7 @@ actual fun PlatformInkSurface(
                 this.onStrokeStarted = onStrokeStarted
                 this.onStrokeCommitted = onStrokeCommitted
                 this.onEraseCommitted = onEraseCommitted
+                this.onDryStrokesUpdated(dryStrokesKey)
             }
         },
         update = { view ->
@@ -44,6 +46,7 @@ actual fun PlatformInkSurface(
             view.onStrokeStarted = onStrokeStarted
             view.onStrokeCommitted = onStrokeCommitted
             view.onEraseCommitted = onEraseCommitted
+            view.onDryStrokesUpdated(dryStrokesKey)
         },
         modifier = modifier
     )

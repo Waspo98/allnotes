@@ -103,6 +103,14 @@ fun FullScreenDrawingDialog(
                                 )
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (block.background != DrawingBackgroundStyle.BLANK) {
+                                    DrawingSpacingStepper(
+                                        spacingDp = block.backgroundSpacingDp,
+                                        onSpacingChange = { next ->
+                                            onAction(WorkspaceAction.SetDrawingBackgroundSpacing(block.id, next))
+                                        }
+                                    )
+                                }
                                 Box {
                                     IconButton(onClick = { templateMenuOpen = true }) {
                                         Icon(AllNotesInkIcons.PaperGrid, contentDescription = "Paper template", modifier = Modifier.size(19.dp))
@@ -152,7 +160,7 @@ fun FullScreenDrawingDialog(
                     ) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             with(InkBrushRenderer) {
-                                drawPaperBackground(block.background, lineColor)
+                                drawPaperBackground(block.background, lineColor, block.backgroundSpacingDp)
                                 for ((stroke, pts) in decodedStrokes) {
                                     drawStroke(
                                         stroke = stroke,
@@ -167,7 +175,8 @@ fun FullScreenDrawingDialog(
                         PlatformInkSurface(
                             inkState = inkState,
                             isDarkTheme = isDark,
-                            stylusOnly = false, // Dedicated full-screen canvas has no scroll; allow finger sketching on phones too
+                            stylusOnly = inkState.shouldRejectFingerInk,
+                            dryStrokesKey = block.strokes,
                             onStrokeStarted = {},
                             onStrokeCommitted = { rawPoints, tool, color, widthDp, _ ->
                                 val simplified = InkPointCodec.simplify(rawPoints, canvasWidthDp)

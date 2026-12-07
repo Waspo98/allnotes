@@ -19,11 +19,18 @@ data class InkToolState(
     val isTempButtonEraserActive: Boolean = false,
     val eraserMode: InkEraserMode = InkEraserMode.STROKE,
     val activeColor: InkColorToken = InkColorToken.AUTO_INK,
-    val strokeWidthByTool: Map<InkToolId, Float> = defaultStrokeWidths()
+    val strokeWidthByTool: Map<InkToolId, Float> = defaultStrokeWidths(),
+    val showHoverCursor: Boolean = false,
+    val allowFingerDrawing: Boolean = true,
+    val isStylusConnected: Boolean = false
 ) {
     /** The tool actually in effect right now (honoring Stylo 2 BUTTON_STYLUS_PRIMARY hold-to-erase). */
     val effectiveTool: InkToolId
         get() = if (isTempButtonEraserActive) InkToolId.ERASER else activeTool
+
+    /** True whenever finger touches must be blocked from drawing/annotating (paired stylus or finger toggle off). */
+    val shouldRejectFingerInk: Boolean
+        get() = isStylusConnected || !allowFingerDrawing
 
     fun widthDpFor(tool: InkToolId = effectiveTool): Float =
         strokeWidthByTool[tool] ?: tool.defaultWidthDp

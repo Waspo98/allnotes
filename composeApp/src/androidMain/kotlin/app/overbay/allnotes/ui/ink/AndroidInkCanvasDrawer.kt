@@ -14,15 +14,36 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
-internal data class WetStrokeFrame(
-    val realPoints: List<InkPoint>,
-    val predictedPoints: List<InkPoint>,
+internal data class WetStrokeDelta(
+    val isStartDot: Boolean,
+    val startMidX: Float,
+    val startMidY: Float,
+    val prevPoint: InkPoint,
+    val newPoints: List<InkPoint>,
     val tool: InkToolId,
     val colorToken: InkColorToken,
     val widthDp: Float,
     val isDark: Boolean,
     val density: Float,
     val contentWidthPx: Float
+)
+
+internal data class WetStrokeFrame(
+    val realPoints: List<InkPoint>,
+    val predictedPoints: List<InkPoint> = emptyList(),
+    val tool: InkToolId,
+    val colorToken: InkColorToken,
+    val widthDp: Float,
+    val isDark: Boolean,
+    val density: Float,
+    val contentWidthPx: Float
+)
+
+internal data class EraserCursorState(
+    val xPx: Float,
+    val yPx: Float,
+    val radiusPx: Float,
+    val isDark: Boolean
 )
 
 internal data class HoverCursorState(
@@ -38,8 +59,11 @@ internal data class HoverCursorState(
 )
 
 /**
- * Native Android [Canvas] renderer for wet front-buffered strokes, motion-predicted tails,
- * and stylus hover preview rings. Shares exact brush physics with [InkBrushRenderer].
+ * Native Android [Canvas] renderer for incremental front-buffered wet deltas, multi-buffered
+ * wet-to-dry bridge frames, eraser cursor rings, and stylus hover preview rings.
+ *
+ * Each thread (front-buffer `HandlerThread`, multi-buffer `HandlerThread`, UI thread) MUST use
+ * its own [AndroidInkCanvasDrawer] instance so mutable [Paint]/[Path] objects never race.
  */
 internal class AndroidInkCanvasDrawer {
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -53,6 +77,95 @@ internal class AndroidInkCanvasDrawer {
     private val highlighterPath = Path()
     private val hoverRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
+    }
+
+    /**
+     * Draws ONLY the newly arrived stroke delta directly onto the preserved single-buffered front
+     * buffer without ever calling `PorterDuff.Mode.CLEAR`, eliminating scanout flicker while
+     * preserving sub-frame front-buffer latency.
+     */
+    fun drawWetDelta(canvas: Canvas, delta: WetStrokeDelta) {
+        if (delta.tool.isEraser) return
+        val widthPx = delta.contentWidthPx.coerceAtLeast(1f)
+        val density = delta.density.coerceAtLeast(1f)
+        val baseWidthPx = delta.widthDp * density
+        val argb = InkColorPalette.resolveArgb(delta.colorToken, delta.isDark)
+        val baseRgb = argb and 0x00FFFFFF
+
+        if (delta.isStartDot) {
+            val pt = delta.prevPoint
+            if (delta.tool == InkToolId.HIGHLIGHTER) {
+                fillPaint.color = (0x4D shl 24) or baseRgb
+                canvas.drawCircle(pt.x * widthPx, pt.y * density, baseWidthPx.coerceAtLeast(4f) * 0.5f, fillPaint)
+            } else {
+                val style = InkBrushRenderer.computeSegmentStyle(delta.tool, baseWidthPx, pt, pt, 1f, 0f)
+                fillPaint.color = ((style.alpha * 255f).toInt().coerceIn(0, 255) shl 24) or baseRgb
+                canvas.drawCircle(pt.x * widthPx, pt.y * density, style.strokeWidthPx * 0.5f, fillPaint)
+            }
+            return
+        }
+
+        if (delta.newPoints.isEmpty()) return
+
+        if (delta.tool == InkToolId.HIGHLIGHTER) {
+            highlighterPath.reset()
+            var prevMidX = delta.startMidX
+            var prevMidY = delta.startMidY
+            var prevPt = delta.prevPoint
+            highlighterPath.moveTo(prevMidX, prevMidY)
+            for (i in delta.newPoints.indices) {
+                val p1 = delta.newPoints[i]
+                val x0 = prevPt.x * widthPx
+                val y0 = prevPt.y * density
+                val x1 = p1.x * widthPx
+                val y1 = p1.y * density
+                val nextMidX = (x0 + x1) * 0.5f
+                val nextMidY = (y0 + y1) * 0.5f
+                highlighterPath.quadTo(x0, y0, nextMidX, nextMidY)
+                prevMidX = nextMidX
+                prevMidY = nextMidY
+                prevPt = p1
+            }
+            strokePaint.color = (0x4D shl 24) or baseRgb
+            strokePaint.strokeWidth = baseWidthPx.coerceAtLeast(4f)
+            strokePaint.strokeCap = Paint.Cap.BUTT
+            canvas.drawPath(highlighterPath, strokePaint)
+            strokePaint.strokeCap = Paint.Cap.ROUND
+            return
+        }
+
+        var prevMidX = delta.startMidX
+        var prevMidY = delta.startMidY
+        var prevPt = delta.prevPoint
+        for (i in delta.newPoints.indices) {
+            val p1 = delta.newPoints[i]
+            val x0 = prevPt.x * widthPx
+            val y0 = prevPt.y * density
+            val x1 = p1.x * widthPx
+            val y1 = p1.y * density
+            val nextMidX = (x0 + x1) * 0.5f
+            val nextMidY = (y0 + y1) * 0.5f
+            val dx = x1 - x0
+            val dy = y1 - y0
+            if (hypot(dx, dy) >= 0.01f) {
+                val style = InkBrushRenderer.computeSegmentStyle(delta.tool, baseWidthPx, prevPt, p1, dx, dy)
+                drawBrushSegment(
+                    canvas = canvas,
+                    tool = delta.tool,
+                    baseWidthPx = baseWidthPx,
+                    baseRgb = baseRgb,
+                    style = style,
+                    orientation = p1.orientation,
+                    x0 = prevMidX,
+                    y0 = prevMidY,
+                    x1 = nextMidX,
+                    y1 = nextMidY
+                )
+            }
+            prevMidX = nextMidX
+            prevMidY = nextMidY
+            prevPt = p1
+        }
     }
 
     fun drawWetFrame(canvas: Canvas, frame: WetStrokeFrame, clearCanvas: Boolean = true) {
@@ -74,7 +187,17 @@ internal class AndroidInkCanvasDrawer {
         val baseWidthPx = frame.widthDp * density
 
         if (frame.tool.isEraser) {
-            drawEraserTrail(canvas, combined, widthPx, density, baseWidthPx, frame.isDark)
+            val last = combined.last()
+            drawEraserCursor(
+                canvas,
+                EraserCursorState(
+                    xPx = last.x * widthPx,
+                    yPx = last.y * density,
+                    radiusPx = baseWidthPx * 0.55f,
+                    isDark = frame.isDark
+                ),
+                density
+            )
             return
         }
 
@@ -127,45 +250,61 @@ internal class AndroidInkCanvasDrawer {
             if (hypot(dx, dy) < 0.01f && i < combined.lastIndex) continue
 
             val style = InkBrushRenderer.computeSegmentStyle(frame.tool, baseWidthPx, p0, p1, dx, dy)
-            val segAlpha = (style.alpha * 255f).toInt().coerceIn(0, 255)
-            strokePaint.strokeCap = Paint.Cap.ROUND
-            if (frame.tool == InkToolId.PENCIL && style.strokeWidthPx > baseWidthPx * 1.15f) {
-                val shiftX = cos(p1.orientation) * style.strokeWidthPx * 0.14f
-                val shiftY = sin(p1.orientation) * style.strokeWidthPx * 0.14f
-                strokePaint.color = ((segAlpha * 0.72f).toInt().coerceIn(0, 255) shl 24) or baseRgb
-                strokePaint.strokeWidth = style.strokeWidthPx
-                canvas.drawLine(prevMidX, prevMidY, nextMidX, nextMidY, strokePaint)
-
-                strokePaint.color = ((segAlpha * 0.55f).toInt().coerceIn(0, 255) shl 24) or baseRgb
-                strokePaint.strokeWidth = style.strokeWidthPx * 0.6f
-                canvas.drawLine(prevMidX + shiftX, prevMidY + shiftY, nextMidX + shiftX, nextMidY + shiftY, strokePaint)
-            } else {
-                strokePaint.color = (segAlpha shl 24) or baseRgb
-                strokePaint.strokeWidth = style.strokeWidthPx
-                canvas.drawLine(prevMidX, prevMidY, nextMidX, nextMidY, strokePaint)
-            }
+            drawBrushSegment(
+                canvas = canvas,
+                tool = frame.tool,
+                baseWidthPx = baseWidthPx,
+                baseRgb = baseRgb,
+                style = style,
+                orientation = p1.orientation,
+                x0 = prevMidX,
+                y0 = prevMidY,
+                x1 = nextMidX,
+                y1 = nextMidY
+            )
             prevMidX = nextMidX
             prevMidY = nextMidY
         }
     }
 
-    private fun drawEraserTrail(
+    private fun drawBrushSegment(
         canvas: Canvas,
-        points: List<InkPoint>,
-        widthPx: Float,
-        density: Float,
-        radiusPx: Float,
-        isDark: Boolean
+        tool: InkToolId,
+        baseWidthPx: Float,
+        baseRgb: Int,
+        style: InkBrushRenderer.SegmentStyle,
+        orientation: Float,
+        x0: Float,
+        y0: Float,
+        x1: Float,
+        y1: Float
     ) {
-        val last = points.last()
-        val cx = last.x * widthPx
-        val cy = last.y * density
-        val ringRgb = if (isDark) 0xFF8A80 else 0xD32F2F
+        val segAlpha = (style.alpha * 255f).toInt().coerceIn(0, 255)
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        if (tool == InkToolId.PENCIL && style.strokeWidthPx > baseWidthPx * 1.15f) {
+            val shiftX = cos(orientation) * style.strokeWidthPx * 0.14f
+            val shiftY = sin(orientation) * style.strokeWidthPx * 0.14f
+            strokePaint.color = ((segAlpha * 0.72f).toInt().coerceIn(0, 255) shl 24) or baseRgb
+            strokePaint.strokeWidth = style.strokeWidthPx
+            canvas.drawLine(x0, y0, x1, y1, strokePaint)
+
+            strokePaint.color = ((segAlpha * 0.55f).toInt().coerceIn(0, 255) shl 24) or baseRgb
+            strokePaint.strokeWidth = style.strokeWidthPx * 0.6f
+            canvas.drawLine(x0 + shiftX, y0 + shiftY, x1 + shiftX, y1 + shiftY, strokePaint)
+        } else {
+            strokePaint.color = (segAlpha shl 24) or baseRgb
+            strokePaint.strokeWidth = style.strokeWidthPx
+            canvas.drawLine(x0, y0, x1, y1, strokePaint)
+        }
+    }
+
+    fun drawEraserCursor(canvas: Canvas, eraser: EraserCursorState, density: Float) {
+        val ringRgb = if (eraser.isDark) 0xFF8A80 else 0xD32F2F
         fillPaint.color = (0x24 shl 24) or ringRgb
-        canvas.drawCircle(cx, cy, radiusPx * 0.55f, fillPaint)
+        canvas.drawCircle(eraser.xPx, eraser.yPx, eraser.radiusPx, fillPaint)
         hoverRingPaint.color = (0xAA shl 24) or ringRgb
         hoverRingPaint.strokeWidth = 1.6f * density
-        canvas.drawCircle(cx, cy, radiusPx * 0.55f, hoverRingPaint)
+        canvas.drawCircle(eraser.xPx, eraser.yPx, eraser.radiusPx, hoverRingPaint)
     }
 
     fun drawHoverCursor(canvas: Canvas, hover: HoverCursorState, density: Float) {

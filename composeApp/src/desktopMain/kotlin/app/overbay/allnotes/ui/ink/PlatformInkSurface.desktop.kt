@@ -11,6 +11,7 @@ actual fun PlatformInkSurface(
     inkState: InkToolState,
     isDarkTheme: Boolean,
     stylusOnly: Boolean,
+    dryStrokesKey: Any,
     onStrokeStarted: () -> Unit,
     onStrokeCommitted: (
         points: List<InkPoint>,
@@ -28,7 +29,7 @@ actual fun PlatformInkSurface(
     ComposePointerInkSurface(
         inkState = inkState,
         isDarkTheme = isDarkTheme,
-        stylusOnly = false, // Allow mouse, trackpad, and Windows pen on Desktop
+        stylusOnly = stylusOnly, // Blocks only Touch when true; mouse, trackpad, and pen still draw
         onStrokeStarted = onStrokeStarted,
         onStrokeCommitted = onStrokeCommitted,
         onEraseCommitted = onEraseCommitted,

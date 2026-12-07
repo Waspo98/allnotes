@@ -71,18 +71,19 @@ class WorkspaceViewModel(
 
     init {
         scope.launch { repository.snapshot.collect { syncStateFromRepository(incomingSnapshot = it) } }
-        scope.launch {
-            PlatformStylusBridge.hardwareEvents.collect { event ->
-                inkController.handleHardwareEvent(event)
-            }
-        }
+        scope.launch { PlatformStylusBridge.hardwareEvents.collect { inkController.handleHardwareEvent(it) } }
+        scope.launch { PlatformStylusBridge.isStylusConnected.collect { inkController.setStylusConnected(it) } }
         scope.launch {
             repository.preferences.collect { prefs ->
                 _uiState.update {
                     it.copy(
                         preferences = prefs,
                         syncEndpointUrl = prefs.syncEndpointUrl,
-                        useRemoteHttpSync = prefs.useRemoteHttpSync
+                        useRemoteHttpSync = prefs.useRemoteHttpSync,
+                        inkState = it.inkState.copy(
+                            showHoverCursor = prefs.showStylusHoverCursor,
+                            allowFingerDrawing = prefs.allowFingerDrawing
+                        )
                     )
                 }
             }
@@ -116,6 +117,11 @@ class WorkspaceViewModel(
             syncEndpointUrl = prefs.syncEndpointUrl.ifBlank { repository.currentSyncEndpoint },
             useRemoteHttpSync = prefs.useRemoteHttpSync,
             preferences = prefs,
+            inkState = app.overbay.allnotes.ui.ink.InkToolState(
+                showHoverCursor = prefs.showStylusHoverCursor,
+                allowFingerDrawing = prefs.allowFingerDrawing,
+                isStylusConnected = PlatformStylusBridge.isStylusConnected.value
+            ),
             revision = snap.revision
         )
     }

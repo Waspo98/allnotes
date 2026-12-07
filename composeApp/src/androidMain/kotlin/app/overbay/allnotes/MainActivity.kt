@@ -129,12 +129,26 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        for (i in 0 until ev.pointerCount) {
+            val toolType = ev.getToolType(i)
+            if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER) {
+                PlatformStylusBridge.notifyStylusActivity()
+                break
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
         val isStylusEvent = (ev.source and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS ||
             (ev.pointerCount > 0 && (
                 ev.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS ||
                     ev.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER
                 ))
+        if (isStylusEvent) {
+            PlatformStylusBridge.notifyStylusActivity()
+        }
         if (isStylusEvent && (
                 ev.actionMasked == MotionEvent.ACTION_BUTTON_PRESS ||
                     ev.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE

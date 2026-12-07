@@ -198,17 +198,13 @@ private fun WorkspaceSettingsContent(
                     title = "Match Wallpaper Colors",
                     subtitle = "Use Android Dynamic Color instead of the Warm Editorial palette",
                     checked = prefs.useDynamicColor,
-                    onCheckedChange = {
-                        onAction(WorkspaceAction.UpdateThemeSettings(prefs.themeMode, it))
-                    }
+                    onCheckedChange = { onAction(WorkspaceAction.UpdateThemeSettings(prefs.themeMode, it)) }
                 )
                 SettingsToggleRow(
                     title = "Section Header Gradient",
                     subtitle = "Show a soft section-colored wash at the top of each page",
                     checked = prefs.showSectionGradient,
-                    onCheckedChange = {
-                        onAction(WorkspaceAction.SetShowSectionGradient(it))
-                    }
+                    onCheckedChange = { onAction(WorkspaceAction.SetShowSectionGradient(it)) }
                 )
             }
         }
@@ -231,9 +227,23 @@ private fun WorkspaceSettingsContent(
                     title = "Auto-open Ink Toolbar on detach",
                     subtitle = "Reveal the stylus toolbar when your pen detaches from its charger and collapse when re-attached",
                     checked = prefs.autoShowInkToolbarOnPenDetach,
-                    onCheckedChange = {
-                        onAction(WorkspaceAction.SetAutoShowInkToolbarOnPenDetach(it))
-                    }
+                    onCheckedChange = { onAction(WorkspaceAction.SetAutoShowInkToolbarOnPenDetach(it)) }
+                )
+                SettingsToggleRow(
+                    title = "Stylus hover preview",
+                    subtitle = "Show a live nib circle when hovering your stylus above the screen",
+                    checked = prefs.showStylusHoverCursor,
+                    onCheckedChange = { onAction(WorkspaceAction.SetShowStylusHoverCursor(it)) }
+                )
+                SettingsToggleRow(
+                    title = "Allow finger drawing",
+                    subtitle = if (state.inkState.isStylusConnected) {
+                        "Paused automatically while a stylus is actively paired"
+                    } else {
+                        "Draw and annotate with your finger when no stylus is paired"
+                    },
+                    checked = prefs.allowFingerDrawing,
+                    onCheckedChange = { onAction(WorkspaceAction.SetAllowFingerDrawing(it)) }
                 )
             }
         }
@@ -348,9 +358,7 @@ private fun WorkspaceSettingsContent(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Button(
-                onClick = {
-                    onAction(WorkspaceAction.SaveSyncAndAuthSettings(endpoint, useHttp, authToken, autoSync))
-                },
+                onClick = { onAction(WorkspaceAction.SaveSyncAndAuthSettings(endpoint, useHttp, authToken, autoSync)) },
                 shape = MaterialTheme.shapes.small
             ) {
                 Icon(AllNotesIcons.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -358,7 +366,6 @@ private fun WorkspaceSettingsContent(
                 Text("Save & Sync")
             }
         }
-        Spacer(modifier = Modifier.height(2.dp))
     }
 }
 

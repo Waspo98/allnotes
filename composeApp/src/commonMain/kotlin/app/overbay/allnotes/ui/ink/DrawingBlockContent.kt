@@ -25,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -49,6 +50,7 @@ import app.overbay.allnotes.ui.theme.AllNotesInkIcons
 import app.overbay.allnotes.ui.theme.AllNotesMotion
 import app.overbay.allnotes.ui.workspace.WorkspaceAction
 import app.overbay.allnotes.ui.workspace.WorkspaceInkController
+import kotlin.math.roundToInt
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -86,6 +88,10 @@ fun DrawingBlockContent(
 
     // Mount live front-buffered ink surface unless full-page Annotation Mode or Full-Screen Modal is active
     val mountLiveInkSurface = !inkState.isAnnotationOverlayActive && inkState.fullScreenDrawingBlockId != block.id
+    val fingerDrawActiveHere = !inkState.shouldRejectFingerInk &&
+        inkState.isInkToolbarVisible &&
+        inkState.activeDrawingBlockId == block.id
+    val stylusOnlySurface = !fingerDrawActiveHere
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -107,7 +113,7 @@ fun DrawingBlockContent(
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     with(InkBrushRenderer) {
-                        drawPaperBackground(block.background, lineColor)
+                        drawPaperBackground(block.background, lineColor, block.backgroundSpacingDp)
                         for ((stroke, pts) in decodedStrokes) {
                             drawStroke(
                                 stroke = stroke,
@@ -134,7 +140,11 @@ fun DrawingBlockContent(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Write or sketch with stylus",
+                            text = when {
+                                inkState.shouldRejectFingerInk -> "Write or sketch with stylus"
+                                fingerDrawActiveHere -> "Write or sketch here"
+                                else -> "Write with stylus or tap to sketch"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                         )
@@ -145,7 +155,8 @@ fun DrawingBlockContent(
                     PlatformInkSurface(
                         inkState = inkState,
                         isDarkTheme = isDark,
-                        stylusOnly = true,
+                        stylusOnly = stylusOnlySurface,
+                        dryStrokesKey = block.strokes,
                         onStrokeStarted = {
                             if (inkState.activeDrawingBlockId != block.id) {
                                 onAction(WorkspaceAction.SetActiveDrawingBlock(block.id))
@@ -184,6 +195,7 @@ fun DrawingBlockContent(
                 DrawingBlockControlsOverlay(
                     visible = isActive || inkState.activeDrawingBlockId == block.id,
                     block = block,
+                    showFingerDrawTrigger = !inkState.shouldRejectFingerInk && !fingerDrawActiveHere,
                     templateMenuOpen = templateMenuOpen,
                     onTemplateMenuOpenChange = { templateMenuOpen = it },
                     onAction = onAction,
@@ -232,6 +244,7 @@ fun DrawingBlockContent(
 private fun DrawingBlockControlsOverlay(
     visible: Boolean,
     block: DocumentBlock.Drawing,
+    showFingerDrawTrigger: Boolean,
     templateMenuOpen: Boolean,
     onTemplateMenuOpenChange: (Boolean) -> Unit,
     onAction: (WorkspaceAction) -> Unit,
@@ -253,6 +266,19 @@ private fun DrawingBlockControlsOverlay(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (showFingerDrawTrigger) {
+                    IconButton(
+                        onClick = { onAction(WorkspaceAction.SetActiveDrawingBlock(block.id)) },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            AllNotesInkIcons.Stylus,
+                            contentDescription = "Draw with finger",
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
                 Box {
                     IconButton(
                         onClick = { onTemplateMenuOpenChange(true) },
@@ -285,6 +311,18 @@ private fun DrawingBlockControlsOverlay(
                         }
                     }
                 }
+                if (block.background != DrawingBackgroundStyle.BLANK) {
+                    DrawingSpacingStepper(
+                        spacingDp = block.backgroundSpacingDp,
+                        onSpacingChange = { next ->
+                            onAction(WorkspaceAction.SetDrawingBackgroundSpacing(block.id, next))
+                        }
+                    )
+                    VerticalDivider(
+                        modifier = Modifier.height(16.dp).padding(horizontal = 2.dp),
+                        color = colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
+                }
                 if (block.strokes.isNotEmpty()) {
                     IconButton(
                         onClick = { onAction(WorkspaceAction.ClearDrawingBlock(block.id)) },
@@ -310,6 +348,53 @@ private fun DrawingBlockControlsOverlay(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun DrawingSpacingStepper(
+    spacingDp: Float,
+    onSpacingChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val canDecrease = spacingDp > WorkspaceInkController.MIN_DRAWING_SPACING_DP + 0.1f
+    val canIncrease = spacingDp < WorkspaceInkController.MAX_DRAWING_SPACING_DP - 0.1f
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(
+            onClick = { onSpacingChange(spacingDp - WorkspaceInkController.DRAWING_SPACING_STEP_DP) },
+            enabled = canDecrease,
+            modifier = Modifier.size(28.dp)
+        ) {
+            Icon(
+                imageVector = AllNotesInkIcons.Minus,
+                contentDescription = "Decrease line spacing",
+                tint = if (canDecrease) colorScheme.onSurfaceVariant else colorScheme.onSurfaceVariant.copy(alpha = 0.32f),
+                modifier = Modifier.size(14.dp)
+            )
+        }
+        Text(
+            text = "${spacingDp.roundToInt()}",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
+        IconButton(
+            onClick = { onSpacingChange(spacingDp + WorkspaceInkController.DRAWING_SPACING_STEP_DP) },
+            enabled = canIncrease,
+            modifier = Modifier.size(28.dp)
+        ) {
+            Icon(
+                imageVector = AllNotesIcons.Add,
+                contentDescription = "Increase line spacing",
+                tint = if (canIncrease) colorScheme.onSurfaceVariant else colorScheme.onSurfaceVariant.copy(alpha = 0.32f),
+                modifier = Modifier.size(14.dp)
+            )
         }
     }
 }

@@ -52,7 +52,9 @@ data class WorkspacePreferences(
     val autoSyncOnEdit: Boolean = true,
     val lastSyncedEpochMs: Long = 0L,
     val syncDefaultsMigrated: Boolean = false,
-    val autoShowInkToolbarOnPenDetach: Boolean = true
+    val autoShowInkToolbarOnPenDetach: Boolean = true,
+    val showStylusHoverCursor: Boolean = false,
+    val allowFingerDrawing: Boolean = true
 )
 
 @Serializable
@@ -227,6 +229,7 @@ sealed interface DocumentBlock {
         override val id: String,
         val heightDp: Float = 260f,
         val background: DrawingBackgroundStyle = DrawingBackgroundStyle.BLANK,
+        val backgroundSpacingDp: Float = 24f,
         val strokes: List<InkStroke> = emptyList(),
         val caption: String = ""
     ) : DocumentBlock

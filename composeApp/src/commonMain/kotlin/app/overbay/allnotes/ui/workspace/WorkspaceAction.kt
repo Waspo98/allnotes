@@ -185,6 +185,7 @@ sealed interface WorkspaceAction {
     ) : WorkspaceAction
     data class ResizeDrawingBlock(val blockId: String, val newHeightDp: Float) : WorkspaceAction
     data class SetDrawingBackground(val blockId: String, val background: DrawingBackgroundStyle) : WorkspaceAction
+    data class SetDrawingBackgroundSpacing(val blockId: String, val spacingDp: Float) : WorkspaceAction
     data class ClearDrawingBlock(val blockId: String) : WorkspaceAction
     data class AppendPageAnnotationStroke(val stroke: InkStroke) : WorkspaceAction
     data class ErasePageAnnotations(
@@ -195,6 +196,8 @@ sealed interface WorkspaceAction {
     ) : WorkspaceAction
     data object ClearPageAnnotations : WorkspaceAction
     data class SetAutoShowInkToolbarOnPenDetach(val enabled: Boolean) : WorkspaceAction
+    data class SetShowStylusHoverCursor(val enabled: Boolean) : WorkspaceAction
+    data class SetAllowFingerDrawing(val enabled: Boolean) : WorkspaceAction
     data class RequestPageScroll(val direction: Int) : WorkspaceAction
     data class ConsumePageScrollRequest(val token: Long) : WorkspaceAction
     data class ConsumePageScrollDeltaRequest(val token: Long) : WorkspaceAction

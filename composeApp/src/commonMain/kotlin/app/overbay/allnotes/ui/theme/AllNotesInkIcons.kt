@@ -159,4 +159,11 @@ object AllNotesInkIcons {
             lineTo(14.5f, 19.5f)
         }
     }
+
+    val Minus: ImageVector by lazy {
+        strokedVectorIcon("Minus") {
+            moveTo(5.5f, 12f)
+            lineTo(18.5f, 12f)
+        }
+    }
 }
