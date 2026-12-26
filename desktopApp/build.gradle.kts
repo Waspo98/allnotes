@@ -43,6 +43,7 @@ compose.desktop {
             packageVersion = "1.0.0"
             description = "AllNotes — Material 3 Expressive OneNote/Word Workspace"
             vendor = "Overbay.app"
+            modules("java.sql")
 
             windows {
                 menu = true

@@ -24,13 +24,16 @@ internal class WorkspacePersistenceCoordinator(
     private val snapshotProvider: () -> WorkspaceSnapshot,
     private val preferencesProvider: () -> WorkspacePreferences
 ) {
+    // Strict lock ordering: always acquire storageLock BEFORE pendingLock.
     private val pendingLock = Any()
     private val storageLock = Any()
 
     private val dirtyPageIds = LinkedHashSet<String>()
+    private val debouncedPageIds = LinkedHashSet<String>()
     private val pendingDeletedPages = LinkedHashMap<String, Long>()
-    private val pendingDebounceJobs = LinkedHashMap<String, Job>()
+    private val pendingDebounceJobs = LinkedHashMap<String, Pair<Long, Job>>()
 
+    private var debounceSeq = 0L
     private var dirtyFullSnapshot = false
     private var lastFullSnapshotRevRequired = 0L
     private var lastPersistedRevision = initialRevision
@@ -44,9 +47,12 @@ internal class WorkspacePersistenceCoordinator(
             scheduleBackgroundFlush()
         } else {
             platformSynchronized(storageLock) {
-                storage.savePreferences(preferences)
-                if (targetVer > lastPersistedPrefsVersion) {
-                    lastPersistedPrefsVersion = targetVer
+                if (storage.trySavePreferences(preferences)) {
+                    platformSynchronized(pendingLock) {
+                        if (targetVer > lastPersistedPrefsVersion) {
+                            lastPersistedPrefsVersion = targetVer
+                        }
+                    }
                 }
             }
         }
@@ -63,8 +69,9 @@ internal class WorkspacePersistenceCoordinator(
         }
         if (persistOnBackground) {
             platformSynchronized(pendingLock) {
-                pendingDebounceJobs.values.forEach { it.cancel() }
+                pendingDebounceJobs.values.forEach { it.second.cancel() }
                 pendingDebounceJobs.clear()
+                debouncedPageIds.clear()
                 dirtyPageIds.clear()
                 pendingDeletedPages.clear()
                 dirtyFullSnapshot = true
@@ -72,9 +79,16 @@ internal class WorkspacePersistenceCoordinator(
             scheduleBackgroundFlush()
         } else {
             platformSynchronized(storageLock) {
-                storage.saveSnapshot(snapshot)
-                if (snapshot.revision > lastPersistedRevision) {
-                    lastPersistedRevision = snapshot.revision
+                if (storage.trySaveSnapshot(snapshot)) {
+                    platformSynchronized(pendingLock) {
+                        if (snapshot.revision > lastPersistedRevision) {
+                            lastPersistedRevision = snapshot.revision
+                        }
+                    }
+                } else {
+                    platformSynchronized(pendingLock) {
+                        dirtyFullSnapshot = true
+                    }
                 }
             }
         }
@@ -83,29 +97,37 @@ internal class WorkspacePersistenceCoordinator(
     fun recordPageWrite(pageId: String, debounced: Boolean) {
         if (debounced && typingDebounceMs > 0L) {
             platformSynchronized(pendingLock) {
-                dirtyPageIds.add(pageId)
-                pendingDebounceJobs.remove(pageId)?.cancel()
-                pendingDebounceJobs[pageId] = scope.launch {
+                val token = ++debounceSeq
+                debouncedPageIds.add(pageId)
+                pendingDebounceJobs.remove(pageId)?.second?.cancel()
+                val job = scope.launch {
                     delay(typingDebounceMs)
-                    val stillPending = platformSynchronized(pendingLock) {
+                    val shouldFlush = platformSynchronized(pendingLock) {
+                        val active = pendingDebounceJobs[pageId]
+                        if (active?.first != token) return@platformSynchronized false
                         pendingDebounceJobs.remove(pageId)
-                        dirtyPageIds.remove(pageId)
-                    }
-                    if (stillPending) {
+                        if (!debouncedPageIds.remove(pageId)) return@platformSynchronized false
                         if (persistOnBackground) {
-                            platformSynchronized(pendingLock) { dirtyPageIds.add(pageId) }
+                            dirtyPageIds.add(pageId)
+                        }
+                        true
+                    }
+                    if (shouldFlush) {
+                        if (persistOnBackground) {
                             scheduleBackgroundFlush()
                         } else {
                             writeSinglePageNow(pageId)
                         }
                     }
                 }
+                pendingDebounceJobs[pageId] = token to job
             }
             return
         }
 
         platformSynchronized(pendingLock) {
-            pendingDebounceJobs.remove(pageId)?.cancel()
+            pendingDebounceJobs.remove(pageId)?.second?.cancel()
+            debouncedPageIds.remove(pageId)
             pendingDeletedPages.remove(pageId)
             if (persistOnBackground) {
                 dirtyPageIds.add(pageId)
@@ -130,32 +152,36 @@ internal class WorkspacePersistenceCoordinator(
         }
         if (persistOnBackground) {
             platformSynchronized(pendingLock) {
-                pendingDebounceJobs.remove(pageId)?.cancel()
+                pendingDebounceJobs.remove(pageId)?.second?.cancel()
+                debouncedPageIds.remove(pageId)
                 dirtyPageIds.remove(pageId)
                 pendingDeletedPages[pageId] = deletedAtEpochMs
             }
             scheduleBackgroundFlush()
         } else {
             platformSynchronized(pendingLock) {
-                pendingDebounceJobs.remove(pageId)?.cancel()
+                pendingDebounceJobs.remove(pageId)?.second?.cancel()
+                debouncedPageIds.remove(pageId)
                 dirtyPageIds.remove(pageId)
             }
             platformSynchronized(storageLock) {
-                storage.deletePage(pageId, snapshot.revision, deletedAtEpochMs)
-                if (snapshot.revision > lastPersistedRevision) {
-                    lastPersistedRevision = snapshot.revision
+                if (storage.tryDeletePage(pageId, snapshot.revision, deletedAtEpochMs)) {
+                    platformSynchronized(pendingLock) {
+                        if (snapshot.revision > lastPersistedRevision) {
+                            lastPersistedRevision = snapshot.revision
+                        }
+                    }
+                } else {
+                    platformSynchronized(pendingLock) {
+                        pendingDeletedPages[pageId] = deletedAtEpochMs
+                    }
                 }
             }
         }
     }
 
     fun flush() {
-        val batch = platformSynchronized(pendingLock) {
-            pendingDebounceJobs.values.forEach { it.cancel() }
-            pendingDebounceJobs.clear()
-            popBatchLocked()
-        }
-        executeBatch(batch)
+        drainToStorage(cancelDebounces = true)
     }
 
     private fun writeSinglePageNow(pageId: String) {
@@ -163,9 +189,16 @@ internal class WorkspacePersistenceCoordinator(
             val snap = snapshotProvider()
             val page = snap.pages.firstOrNull { it.id == pageId }
             if (page != null) {
-                storage.savePage(page, snap.revision)
-                if (snap.revision > lastPersistedRevision) {
-                    lastPersistedRevision = snap.revision
+                if (storage.trySavePage(page, snap.revision)) {
+                    platformSynchronized(pendingLock) {
+                        if (snap.revision > lastPersistedRevision) {
+                            lastPersistedRevision = snap.revision
+                        }
+                    }
+                } else {
+                    platformSynchronized(pendingLock) {
+                        dirtyPageIds.add(pageId)
+                    }
                 }
             }
         }
@@ -176,8 +209,8 @@ internal class WorkspacePersistenceCoordinator(
             if (backgroundPersistJob?.isActive == true) return@platformSynchronized
             backgroundPersistJob = scope.launch {
                 while (true) {
-                    val batch = platformSynchronized(pendingLock) { popBatchLocked() }
-                    executeBatch(batch)
+                    val succeeded = drainToStorage(cancelDebounces = false)
+                    if (!succeeded) break
                     val moreWork = platformSynchronized(pendingLock) {
                         dirtyFullSnapshot ||
                             dirtyPageIds.isNotEmpty() ||
@@ -189,6 +222,19 @@ internal class WorkspacePersistenceCoordinator(
                 }
             }
         }
+    }
+
+    private fun drainToStorage(cancelDebounces: Boolean): Boolean = platformSynchronized(storageLock) {
+        val batch = platformSynchronized(pendingLock) {
+            if (cancelDebounces) {
+                pendingDebounceJobs.values.forEach { it.second.cancel() }
+                pendingDebounceJobs.clear()
+                dirtyPageIds.addAll(debouncedPageIds)
+                debouncedPageIds.clear()
+            }
+            popBatchLocked()
+        }
+        executeBatchLocked(batch)
     }
 
     private fun popBatchLocked(): PersistBatch {
@@ -204,39 +250,87 @@ internal class WorkspacePersistenceCoordinator(
         )
     }
 
-    private fun executeBatch(batch: PersistBatch) {
-        platformSynchronized(storageLock) {
-            val (curFullRev, curPrefsVer) = platformSynchronized(pendingLock) {
-                maxOf(batch.fullRevRequired, lastFullSnapshotRevRequired) to maxOf(batch.prefsVerRequired, prefsVersion)
-            }
-            val latestSnap = snapshotProvider()
-            val latestPrefs = preferencesProvider()
-            val needFull = batch.fullSnapshot || lastPersistedRevision < curFullRev
-            if (needFull) {
-                storage.saveSnapshot(latestSnap)
-                if (latestSnap.revision > lastPersistedRevision) {
-                    lastPersistedRevision = latestSnap.revision
-                }
-            } else if (batch.pageIds.isNotEmpty() || batch.deletedPages.isNotEmpty()) {
-                for ((deletedId, deletedAt) in batch.deletedPages) {
-                    storage.deletePage(deletedId, latestSnap.revision, deletedAt)
-                }
-                for (pageId in batch.pageIds) {
-                    val page = latestSnap.pages.firstOrNull { it.id == pageId }
-                    if (page != null) {
-                        storage.savePage(page, latestSnap.revision)
+    private fun executeBatchLocked(batch: PersistBatch): Boolean {
+        val (curFullRev, curPrefsVer, persistedRev, persistedPrefsVer) = platformSynchronized(pendingLock) {
+            BatchSnapshotMeta(
+                curFullRev = maxOf(batch.fullRevRequired, lastFullSnapshotRevRequired),
+                curPrefsVer = maxOf(batch.prefsVerRequired, prefsVersion),
+                persistedRev = lastPersistedRevision,
+                persistedPrefsVer = lastPersistedPrefsVersion
+            )
+        }
+        val latestSnap = snapshotProvider()
+        val latestPrefs = preferencesProvider()
+        var allSucceeded = true
+
+        val needFull = batch.fullSnapshot || persistedRev < curFullRev
+        if (needFull) {
+            if (storage.trySaveSnapshot(latestSnap)) {
+                platformSynchronized(pendingLock) {
+                    if (latestSnap.revision > lastPersistedRevision) {
+                        lastPersistedRevision = latestSnap.revision
                     }
                 }
-                if (latestSnap.revision > lastPersistedRevision) {
+            } else {
+                allSucceeded = false
+                platformSynchronized(pendingLock) {
+                    dirtyFullSnapshot = true
+                }
+            }
+        } else if (batch.pageIds.isNotEmpty() || batch.deletedPages.isNotEmpty()) {
+            val failedDeletes = LinkedHashMap<String, Long>()
+            for ((deletedId, deletedAt) in batch.deletedPages) {
+                if (!storage.tryDeletePage(deletedId, latestSnap.revision, deletedAt)) {
+                    failedDeletes[deletedId] = deletedAt
+                    allSucceeded = false
+                }
+            }
+            val failedPages = mutableListOf<String>()
+            for (pageId in batch.pageIds) {
+                val page = latestSnap.pages.firstOrNull { it.id == pageId }
+                if (page != null && !storage.trySavePage(page, latestSnap.revision)) {
+                    failedPages.add(pageId)
+                    allSucceeded = false
+                }
+            }
+            platformSynchronized(pendingLock) {
+                for ((id, ts) in failedDeletes) {
+                    if (id !in pendingDeletedPages && id !in dirtyPageIds) {
+                        pendingDeletedPages[id] = ts
+                    }
+                }
+                for (pageId in failedPages) {
+                    if (pageId !in pendingDeletedPages) {
+                        dirtyPageIds.add(pageId)
+                    }
+                }
+                if (failedDeletes.isEmpty() && failedPages.isEmpty() && latestSnap.revision > lastPersistedRevision) {
                     lastPersistedRevision = latestSnap.revision
                 }
             }
-            if (lastPersistedPrefsVersion < curPrefsVer) {
-                storage.savePreferences(latestPrefs)
-                lastPersistedPrefsVersion = curPrefsVer
+        }
+
+        if (persistedPrefsVer < curPrefsVer) {
+            if (storage.trySavePreferences(latestPrefs)) {
+                platformSynchronized(pendingLock) {
+                    if (curPrefsVer > lastPersistedPrefsVersion) {
+                        lastPersistedPrefsVersion = curPrefsVer
+                    }
+                }
+            } else {
+                allSucceeded = false
             }
         }
+
+        return allSucceeded
     }
+
+    private data class BatchSnapshotMeta(
+        val curFullRev: Long,
+        val curPrefsVer: Long,
+        val persistedRev: Long,
+        val persistedPrefsVer: Long
+    )
 
     private data class PersistBatch(
         val fullSnapshot: Boolean,

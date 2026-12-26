@@ -160,6 +160,42 @@ SELECT *
 FROM note_page
 ORDER BY is_pinned DESC, updated_at_epoch_ms DESC;
 
+selectAllPageSummaries:
+SELECT
+    id,
+    section_id,
+    parent_page_id,
+    title,
+    is_pinned,
+    updated_at_epoch_ms,
+    LENGTH(blocks_json) AS blocks_len,
+    LENGTH(annotations_json) AS annotations_len
+FROM note_page
+ORDER BY is_pinned DESC, updated_at_epoch_ms DESC;
+
+selectPageSummaryById:
+SELECT
+    id,
+    section_id,
+    parent_page_id,
+    title,
+    is_pinned,
+    updated_at_epoch_ms,
+    LENGTH(blocks_json) AS blocks_len,
+    LENGTH(annotations_json) AS annotations_len
+FROM note_page
+WHERE id = :id;
+
+selectPageBlocksChunk:
+SELECT SUBSTR(blocks_json, :startPos, :chunkLen)
+FROM note_page
+WHERE id = :id;
+
+selectPageAnnotationsChunk:
+SELECT SUBSTR(annotations_json, :startPos, :chunkLen)
+FROM note_page
+WHERE id = :id;
+
 selectPagesBySection:
 SELECT *
 FROM note_page
@@ -222,7 +258,7 @@ WHERE id = :id;
 searchPages:
 SELECT *
 FROM note_page
-WHERE title LIKE ('%' || :query || '%') OR blocks_json LIKE ('%' || :query || '%')
+WHERE title LIKE ('%' || :query || '%') ESCAPE '\' OR blocks_json LIKE ('%' || :query || '%') ESCAPE '\'
 ORDER BY is_pinned DESC, updated_at_epoch_ms DESC;
 
 -- ========================================================

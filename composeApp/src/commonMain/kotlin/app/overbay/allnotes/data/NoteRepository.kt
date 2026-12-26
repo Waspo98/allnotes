@@ -31,21 +31,34 @@ class NoteRepository(
     private val persistOnBackground: Boolean = false,
     private val allowAutoHttpSync: Boolean = storage is PlatformNoteStore
 ) {
-    private val initialLoadedSnapshot = storage.loadSnapshot()
-    private var isUntouchedStarterSeed: Boolean = initialLoadedSnapshot == null
+    private val _storageErrors = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 4)
+    val storageErrors: SharedFlow<String> = _storageErrors.asSharedFlow()
+
+    private val initialLoadResult: SnapshotLoadResult = run {
+        storage.storageErrorHandler = { msg -> _storageErrors.tryEmit(msg) }
+        storage.loadSnapshotResult()
+    }
+    private var isUntouchedStarterSeed: Boolean = initialLoadResult is SnapshotLoadResult.Empty
+    private var storageLoadFailed: Boolean = initialLoadResult is SnapshotLoadResult.Error
 
     private val _snapshot = MutableStateFlow(
-        initialLoadedSnapshot ?: SampleWorkspaceFactory.createStarterSnapshot().also {
-            storage.saveSnapshot(it)
+        when (initialLoadResult) {
+            is SnapshotLoadResult.Found -> initialLoadResult.snapshot
+            is SnapshotLoadResult.Empty -> SampleWorkspaceFactory.createStarterSnapshot().also {
+                storage.trySaveSnapshot(it)
+            }
+            is SnapshotLoadResult.Error -> {
+                _storageErrors.tryEmit(
+                    "Could not load local workspace (${initialLoadResult.message}). Existing storage was preserved."
+                )
+                SampleWorkspaceFactory.createStarterSnapshot()
+            }
         }
     )
     val snapshot: StateFlow<WorkspaceSnapshot> = _snapshot.asStateFlow()
 
     private val _preferences = MutableStateFlow(storage.loadPreferences())
     val preferences: StateFlow<WorkspacePreferences> = _preferences.asStateFlow()
-
-    private val _storageErrors = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    val storageErrors: SharedFlow<String> = _storageErrors.asSharedFlow()
 
     private val stateLock = Any()
     private val persistence = WorkspacePersistenceCoordinator(
@@ -63,7 +76,6 @@ class NoteRepository(
     private var lastEpochMs = maxKnownEntityEpochMs
 
     init {
-        storage.storageErrorHandler = { msg -> _storageErrors.tryEmit(msg) }
         val prefs = _preferences.value
         if (allowAutoHttpSync && prefs.useRemoteHttpSync && syncProvider is LocalLoopbackSyncProvider) {
             syncProvider = HttpSyncProvider(
@@ -101,11 +113,15 @@ class NoteRepository(
     }
 
     fun nextTimestampMs(): Long = platformSynchronized(stateLock) {
+        nextTimestampMsLocked()
+    }
+
+    private fun nextTimestampMsLocked(): Long {
         val wallNow = currentEpochMillis()
         val candidate = maxOf(wallNow, maxKnownEntityEpochMs + 1L, lastEpochMs + 1L)
         lastEpochMs = candidate
         maxKnownEntityEpochMs = candidate
-        candidate
+        return candidate
     }
 
     val currentSyncEndpoint: String
@@ -130,13 +146,15 @@ class NoteRepository(
      */
     fun flushPendingWrites() = persistence.flush()
 
-    private fun commitFullSnapshot(transform: (WorkspaceSnapshot) -> WorkspaceSnapshot) {
+    private fun commitFullSnapshot(transform: (current: WorkspaceSnapshot, now: Long) -> WorkspaceSnapshot) {
         if (!persistOnBackground) {
             persistence.flush()
         }
         val updated = platformSynchronized(stateLock) {
             isUntouchedStarterSeed = false
-            val next = transform(_snapshot.value).let { it.copy(revision = it.revision + 1) }
+            storageLoadFailed = false
+            val now = nextTimestampMsLocked()
+            val next = transform(_snapshot.value, now).let { it.copy(revision = it.revision + 1) }
             _snapshot.value = next
             refreshMaxEpochLocked(next)
             next
@@ -147,16 +165,18 @@ class NoteRepository(
     private fun commitPageMutation(
         pageId: String,
         debounced: Boolean = false,
-        mutatePage: (NotePage) -> NotePage
+        mutatePage: (NotePage, Long) -> NotePage
     ) {
         val mutated = platformSynchronized(stateLock) {
             val current = _snapshot.value
+            val now = nextTimestampMsLocked()
             var mutatedTarget: NotePage? = null
             val updatedPages = current.pages.map { page ->
-                if (page.id == pageId) mutatePage(page).also { mutatedTarget = it } else page
+                if (page.id == pageId) mutatePage(page, now).also { mutatedTarget = it } else page
             }
             val target = mutatedTarget ?: return@platformSynchronized null
             isUntouchedStarterSeed = false
+            storageLoadFailed = false
             val nextRev = current.revision + 1
             val cleanedTombstones = current.tombstones.filterNot {
                 it.id == pageId && it.kind == EntityKind.PAGE
@@ -171,9 +191,8 @@ class NoteRepository(
     }
 
     fun createNotebook(title: String, subtitle: String, accent: SectionAccentKey): Notebook {
-        val now = nextTimestampMs()
         lateinit var created: Notebook
-        commitFullSnapshot { current ->
+        commitFullSnapshot { current, now ->
             val (newNotebook, nextSnapshot) = WorkspaceHierarchyMutator.createNotebook(
                 current = current,
                 title = title,
@@ -189,27 +208,29 @@ class NoteRepository(
     }
 
     fun updateNotebook(notebookId: String, title: String, subtitle: String, accent: SectionAccentKey) {
-        val now = nextTimestampMs()
-        commitFullSnapshot { WorkspaceHierarchyMutator.updateNotebook(it, notebookId, title, subtitle, accent, now) }
+        commitFullSnapshot { current, now ->
+            WorkspaceHierarchyMutator.updateNotebook(current, notebookId, title, subtitle, accent, now)
+        }
     }
 
     fun reorderNotebook(notebookId: String, delta: Int) {
-        val now = nextTimestampMs()
-        commitFullSnapshot { WorkspaceHierarchyMutator.reorderNotebook(it, notebookId, delta, now) }
+        commitFullSnapshot { current, now ->
+            WorkspaceHierarchyMutator.reorderNotebook(current, notebookId, delta, now)
+        }
     }
 
     fun deleteNotebook(notebookId: String) {
-        val now = nextTimestampMs()
-        commitFullSnapshot { WorkspaceHierarchyMutator.deleteNotebook(it, notebookId, now) }
+        commitFullSnapshot { current, now ->
+            WorkspaceHierarchyMutator.deleteNotebook(current, notebookId, now)
+        }
         if (_snapshot.value.notebooks.isEmpty()) {
             createNotebook("AllNotes Workspace", "Default notebook", SectionAccentKey.INDIGO)
         }
     }
 
     fun createSection(notebookId: String, title: String, accent: SectionAccentKey): NoteSection {
-        val now = nextTimestampMs()
         lateinit var created: NoteSection
-        commitFullSnapshot { current ->
+        commitFullSnapshot { current, now ->
             val (newSection, nextSnapshot) = WorkspaceHierarchyMutator.createSection(
                 current = current,
                 notebookId = notebookId,
@@ -230,28 +251,31 @@ class NoteRepository(
         accent: SectionAccentKey,
         isPinned: Boolean? = null
     ) {
-        val now = nextTimestampMs()
-        commitFullSnapshot { WorkspaceHierarchyMutator.updateSection(it, sectionId, title, accent, isPinned, now) }
+        commitFullSnapshot { current, now ->
+            WorkspaceHierarchyMutator.updateSection(current, sectionId, title, accent, isPinned, now)
+        }
     }
 
     fun toggleSectionPin(sectionId: String) {
-        val now = nextTimestampMs()
-        commitFullSnapshot { WorkspaceHierarchyMutator.toggleSectionPin(it, sectionId, now) }
+        commitFullSnapshot { current, now ->
+            WorkspaceHierarchyMutator.toggleSectionPin(current, sectionId, now)
+        }
     }
 
     fun reorderSection(sectionId: String, delta: Int) {
-        val now = nextTimestampMs()
-        commitFullSnapshot { WorkspaceHierarchyMutator.reorderSection(it, sectionId, delta, now) }
+        commitFullSnapshot { current, now ->
+            WorkspaceHierarchyMutator.reorderSection(current, sectionId, delta, now)
+        }
     }
 
     fun deleteSection(sectionId: String) {
-        val now = nextTimestampMs()
-        commitFullSnapshot { WorkspaceHierarchyMutator.deleteSection(it, sectionId, now) }
+        commitFullSnapshot { current, now ->
+            WorkspaceHierarchyMutator.deleteSection(current, sectionId, now)
+        }
     }
 
     fun createPage(sectionId: String, title: String = "Untitled Page", parentPageId: String? = null, allowBlankTitle: Boolean = false): NotePage {
         flushPendingWrites()
-        val now = nextTimestampMs()
         val resolvedTitle = if (allowBlankTitle) title.trim() else title.trim().ifEmpty { "Untitled Page" }
         return insertConstructedPage(
             NotePage(
@@ -260,39 +284,46 @@ class NoteRepository(
                 parentPageId = parentPageId,
                 title = resolvedTitle,
                 blocks = listOf(DocumentBlock.Paragraph(id = nextId("blk"), text = "")),
-                updatedAtEpochMs = now
-            )
+                updatedAtEpochMs = 0L
+            ),
+            assignTimestamp = true
         )
     }
 
-    fun insertConstructedPage(newPage: NotePage): NotePage {
+    fun insertConstructedPage(newPage: NotePage, assignTimestamp: Boolean = false): NotePage {
         if (!persistOnBackground) {
             persistence.flush()
         }
-        platformSynchronized(stateLock) {
+        val inserted = platformSynchronized(stateLock) {
             isUntouchedStarterSeed = false
+            storageLoadFailed = false
             val current = _snapshot.value
+            val stamped = if (assignTimestamp || newPage.updatedAtEpochMs <= 0L) {
+                newPage.copy(updatedAtEpochMs = nextTimestampMsLocked())
+            } else {
+                newPage
+            }
             val rev = current.revision + 1
             val cleanedTombstones = current.tombstones.filterNot {
-                it.id == newPage.id && it.kind == EntityKind.PAGE
+                it.id == stamped.id && it.kind == EntityKind.PAGE
             }
             _snapshot.value = current.copy(
-                pages = listOf(newPage) + current.pages.filterNot { it.id == newPage.id },
+                pages = listOf(stamped) + current.pages.filterNot { it.id == stamped.id },
                 revision = rev,
                 tombstones = cleanedTombstones
             )
-            if (newPage.updatedAtEpochMs > maxKnownEntityEpochMs) {
-                maxKnownEntityEpochMs = newPage.updatedAtEpochMs
+            if (stamped.updatedAtEpochMs > maxKnownEntityEpochMs) {
+                maxKnownEntityEpochMs = stamped.updatedAtEpochMs
             }
+            stamped
         }
-        persistence.recordPageWrite(newPage.id, debounced = false)
-        return newPage
+        persistence.recordPageWrite(inserted.id, debounced = false)
+        return inserted
     }
 
     fun movePageToSection(pageId: String, targetSectionId: String) {
         flushPendingWrites()
-        val now = nextTimestampMs()
-        commitFullSnapshot { current ->
+        commitFullSnapshot { current, now ->
             if (current.sections.none { it.id == targetSectionId }) return@commitFullSnapshot current
             current.copy(
                 pages = current.pages.map { page ->
@@ -317,11 +348,12 @@ class NoteRepository(
         if (!persistOnBackground) {
             persistence.flush()
         }
-        val now = nextTimestampMs()
         val outcome = platformSynchronized(stateLock) {
             val current = _snapshot.value
             if (current.pages.none { it.id == pageId }) return@platformSynchronized null
+            val now = nextTimestampMsLocked()
             isUntouchedStarterSeed = false
+            storageLoadFailed = false
             val nextRev = current.revision + 1
             val hasOrphanedChildren = current.pages.any { it.parentPageId == pageId }
             val updatedPages = current.pages
@@ -335,10 +367,10 @@ class NoteRepository(
             )
             val updated = current.copy(pages = updatedPages, revision = nextRev, tombstones = updatedTombstones)
             _snapshot.value = updated
-            updated to hasOrphanedChildren
+            Triple(updated, hasOrphanedChildren, now)
         } ?: return
 
-        val (updated, hasOrphanedChildren) = outcome
+        val (updated, hasOrphanedChildren, now) = outcome
         persistence.recordPageDelete(
             pageId = pageId,
             deletedAtEpochMs = now,
@@ -349,36 +381,31 @@ class NoteRepository(
 
     fun updatePageParent(pageId: String, parentPageId: String?) {
         if (pageId == parentPageId) return
-        val now = nextTimestampMs()
-        commitPageMutation(pageId) { page ->
+        commitPageMutation(pageId) { page, now ->
             page.copy(parentPageId = parentPageId, updatedAtEpochMs = now)
         }
     }
 
     fun togglePagePin(pageId: String) {
-        val now = nextTimestampMs()
-        commitPageMutation(pageId) { page ->
+        commitPageMutation(pageId) { page, now ->
             page.copy(isPinned = !page.isPinned, updatedAtEpochMs = now)
         }
     }
 
     fun updatePageTitle(pageId: String, newTitle: String, debounced: Boolean = false) {
-        val now = nextTimestampMs()
-        commitPageMutation(pageId, debounced = debounced) { page ->
+        commitPageMutation(pageId, debounced = debounced) { page, now ->
             page.copy(title = newTitle, updatedAtEpochMs = now)
         }
     }
 
     fun updatePageBlocks(pageId: String, blocks: List<DocumentBlock>, debounced: Boolean = false) {
-        val now = nextTimestampMs()
-        commitPageMutation(pageId, debounced = debounced) { page ->
+        commitPageMutation(pageId, debounced = debounced) { page, now ->
             page.copy(blocks = blocks, updatedAtEpochMs = now)
         }
     }
 
     fun updatePageAnnotations(pageId: String, annotations: List<InkStroke>, debounced: Boolean = false) {
-        val now = nextTimestampMs()
-        commitPageMutation(pageId, debounced = debounced) { page ->
+        commitPageMutation(pageId, debounced = debounced) { page, now ->
             page.copy(annotations = annotations, updatedAtEpochMs = now)
         }
     }
@@ -389,22 +416,19 @@ class NoteRepository(
         annotations: List<InkStroke>,
         debounced: Boolean = false
     ) {
-        val now = nextTimestampMs()
-        commitPageMutation(pageId, debounced = debounced) { page ->
+        commitPageMutation(pageId, debounced = debounced) { page, now ->
             page.copy(blocks = blocks, annotations = annotations, updatedAtEpochMs = now)
         }
     }
 
     fun appendBlock(pageId: String, block: DocumentBlock) {
-        val now = nextTimestampMs()
-        commitPageMutation(pageId) { page ->
+        commitPageMutation(pageId) { page, now ->
             page.copy(blocks = page.blocks + block, updatedAtEpochMs = now)
         }
     }
 
     fun toggleChecklistItem(pageId: String, blockId: String, itemId: String) {
-        val now = nextTimestampMs()
-        commitPageMutation(pageId) { page ->
+        commitPageMutation(pageId) { page, now ->
             page.copy(
                 updatedAtEpochMs = now,
                 blocks = page.blocks.map { block ->
@@ -420,8 +444,7 @@ class NoteRepository(
         val cleanText = text.trim()
         if (cleanText.isEmpty()) return
         val newItem = ChecklistItem(id = nextId("chk"), text = cleanText, isChecked = false)
-        val now = nextTimestampMs()
-        commitPageMutation(pageId) { page ->
+        commitPageMutation(pageId) { page, now ->
             page.copy(
                 updatedAtEpochMs = now,
                 blocks = page.blocks.map { block ->

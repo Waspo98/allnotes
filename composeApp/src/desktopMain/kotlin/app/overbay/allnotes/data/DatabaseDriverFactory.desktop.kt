@@ -21,6 +21,9 @@ actual class DatabaseDriverFactory(
 
     actual fun createDriver(): SqlDriver {
         val file = dbFile ?: resolveStorageDatabaseFile()
+        file.parentFile?.let { parent ->
+            if (!parent.exists()) parent.mkdirs()
+        }
         val isNewDatabase = !file.exists() || file.length() == 0L
         val properties = Properties().apply {
             put("foreign_keys", "on")
@@ -34,27 +37,89 @@ actual class DatabaseDriverFactory(
         )
 
         if (isNewDatabase) {
-            AllNotesDatabase.Schema.create(driver)
-            // PRAGMAs for high-performance concurrent local storage & integrity
-            driver.execute(null, "PRAGMA user_version = ${AllNotesDatabase.Schema.version};", 0)
-        } else {
-            // Existing database: check and execute migrations
-            val currentVersion = driver.executeQuery(
-                identifier = null,
-                sql = "PRAGMA user_version;",
-                mapper = { cursor ->
-                    QueryResult.Value(if (cursor.next().value) cursor.getLong(0) ?: 0L else 0L)
-                },
-                parameters = 0
-            ).value
-
-            if (currentVersion < AllNotesDatabase.Schema.version) {
-                AllNotesDatabase.Schema.migrate(driver, currentVersion, AllNotesDatabase.Schema.version)
+            runInTransaction(driver) {
+                AllNotesDatabase.Schema.create(driver)
                 driver.execute(null, "PRAGMA user_version = ${AllNotesDatabase.Schema.version};", 0)
+            }
+        } else {
+            val currentVersion = queryLong(driver, "PRAGMA user_version;")
+            val effectiveVersion = if (currentVersion == 0L) {
+                if (!tableExists(driver, "notebook")) {
+                    runInTransaction(driver) {
+                        AllNotesDatabase.Schema.create(driver)
+                        driver.execute(null, "PRAGMA user_version = ${AllNotesDatabase.Schema.version};", 0)
+                    }
+                    AllNotesDatabase.Schema.version
+                } else {
+                    inferLegacySchemaVersion(driver)
+                }
+            } else {
+                currentVersion
+            }
+
+            if (effectiveVersion < AllNotesDatabase.Schema.version) {
+                runInTransaction(driver) {
+                    AllNotesDatabase.Schema.migrate(driver, effectiveVersion, AllNotesDatabase.Schema.version)
+                    driver.execute(null, "PRAGMA user_version = ${AllNotesDatabase.Schema.version};", 0)
+                }
+            } else if (currentVersion != effectiveVersion) {
+                driver.execute(null, "PRAGMA user_version = $effectiveVersion;", 0)
             }
         }
 
         return driver
+    }
+
+    private fun runInTransaction(driver: SqlDriver, block: () -> Unit) {
+        driver.execute(null, "BEGIN IMMEDIATE;", 0)
+        try {
+            block()
+            driver.execute(null, "COMMIT;", 0)
+        } catch (t: Throwable) {
+            runCatching { driver.execute(null, "ROLLBACK;", 0) }
+            throw t
+        }
+    }
+
+    private fun queryLong(driver: SqlDriver, sql: String): Long = driver.executeQuery(
+        identifier = null,
+        sql = sql,
+        mapper = { cursor ->
+            QueryResult.Value(if (cursor.next().value) cursor.getLong(0) ?: 0L else 0L)
+        },
+        parameters = 0
+    ).value
+
+    private fun tableExists(driver: SqlDriver, tableName: String): Boolean = driver.executeQuery(
+        identifier = null,
+        sql = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '$tableName' LIMIT 1;",
+        mapper = { cursor -> QueryResult.Value(cursor.next().value) },
+        parameters = 0
+    ).value
+
+    private fun columnExists(driver: SqlDriver, tableName: String, columnName: String): Boolean =
+        driver.executeQuery(
+            identifier = null,
+            sql = "PRAGMA table_info($tableName);",
+            mapper = { cursor ->
+                var found = false
+                while (cursor.next().value) {
+                    if (cursor.getString(1) == columnName) {
+                        found = true
+                        break
+                    }
+                }
+                QueryResult.Value(found)
+            },
+            parameters = 0
+        ).value
+
+    private fun inferLegacySchemaVersion(driver: SqlDriver): Long = when {
+        columnExists(driver, "note_page", "annotations_json") -> 5L
+        columnExists(driver, "note_section", "is_pinned") -> 4L
+        tableExists(driver, "deleted_entity") -> 3L
+        tableExists(driver, "workspace_preferences") -> 2L
+        else -> 1L
     }
 
     companion object {

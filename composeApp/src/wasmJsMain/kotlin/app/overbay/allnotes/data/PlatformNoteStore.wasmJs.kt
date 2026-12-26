@@ -24,38 +24,51 @@ actual class PlatformNoteStore actual constructor() : NoteStorageBackend {
     private var snapshotLoaded: Boolean = false
     private var cachedPreferences: WorkspacePreferences? = null
 
-    actual override fun loadSnapshot(): WorkspaceSnapshot? {
+    actual override fun loadSnapshot(): WorkspaceSnapshot? =
+        (loadSnapshotResult() as? SnapshotLoadResult.Found)?.snapshot
+
+    actual override fun loadSnapshotResult(): SnapshotLoadResult {
         if (snapshotLoaded && cachedSnapshot != null) {
-            return cachedSnapshot
+            return SnapshotLoadResult.Found(cachedSnapshot!!)
         }
         return try {
             val raw = localStorage.getItem(storageKey) ?: run {
                 snapshotLoaded = true
-                return null
+                return SnapshotLoadResult.Empty
             }
-            json.decodeFromString<WorkspaceSnapshot>(raw).also {
-                cachedSnapshot = it
-                snapshotLoaded = true
-            }
+            val parsed = json.decodeFromString<WorkspaceSnapshot>(raw)
+            cachedSnapshot = parsed
+            snapshotLoaded = true
+            SnapshotLoadResult.Found(parsed)
         } catch (e: Exception) {
             println("AllNotes WasmStorage: Failed to decode workspace snapshot: ${e.message}")
-            null
+            SnapshotLoadResult.Error(e.message ?: "storage decode error", e)
         }
     }
 
     actual override fun saveSnapshot(snapshot: WorkspaceSnapshot) {
+        trySaveSnapshot(snapshot)
+    }
+
+    actual override fun trySaveSnapshot(snapshot: WorkspaceSnapshot): Boolean {
         cachedSnapshot = snapshot
         snapshotLoaded = true
-        try {
+        return try {
             localStorage.setItem(storageKey, json.encodeToString(snapshot))
+            true
         } catch (e: Exception) {
             println("AllNotes WasmStorage: Failed to persist workspace snapshot (quota/private mode): ${e.message}")
             storageErrorHandler?.invoke("Browser storage full or blocked; changes may not persist locally.")
+            false
         }
     }
 
     actual override fun savePage(page: NotePage, revision: Long) {
-        val current = cachedSnapshot ?: loadSnapshot() ?: return
+        trySavePage(page, revision)
+    }
+
+    actual override fun trySavePage(page: NotePage, revision: Long): Boolean {
+        val current = cachedSnapshot ?: loadSnapshot() ?: return false
         val updatedPages = if (current.pages.any { it.id == page.id }) {
             current.pages.map { if (it.id == page.id) page else it }
         } else {
@@ -64,18 +77,22 @@ actual class PlatformNoteStore actual constructor() : NoteStorageBackend {
         val cleanedTombstones = current.tombstones.filterNot {
             it.id == page.id && it.kind == EntityKind.PAGE
         }
-        saveSnapshot(current.copy(pages = updatedPages, revision = revision, tombstones = cleanedTombstones))
+        return trySaveSnapshot(current.copy(pages = updatedPages, revision = revision, tombstones = cleanedTombstones))
     }
 
     actual override fun deletePage(pageId: String, revision: Long, deletedAtEpochMs: Long) {
-        val current = cachedSnapshot ?: loadSnapshot() ?: return
+        tryDeletePage(pageId, revision, deletedAtEpochMs)
+    }
+
+    actual override fun tryDeletePage(pageId: String, revision: Long, deletedAtEpochMs: Long): Boolean {
+        val current = cachedSnapshot ?: loadSnapshot() ?: return false
         val updatedTombstones = if (deletedAtEpochMs > 0L) {
             current.tombstones.filterNot { it.id == pageId && it.kind == EntityKind.PAGE } +
                 DeletedEntity(id = pageId, kind = EntityKind.PAGE, deletedAtEpochMs = deletedAtEpochMs)
         } else {
             current.tombstones
         }
-        saveSnapshot(
+        return trySaveSnapshot(
             current.copy(
                 pages = current.pages.filterNot { it.id == pageId },
                 revision = revision,
@@ -143,12 +160,18 @@ actual class PlatformNoteStore actual constructor() : NoteStorageBackend {
     }
 
     actual override fun savePreferences(preferences: WorkspacePreferences) {
+        trySavePreferences(preferences)
+    }
+
+    actual override fun trySavePreferences(preferences: WorkspacePreferences): Boolean {
         cachedPreferences = preferences
-        try {
+        return try {
             localStorage.setItem(preferencesKey, json.encodeToString(preferences))
+            true
         } catch (e: Exception) {
             println("AllNotes WasmStorage: Failed to persist preferences: ${e.message}")
             storageErrorHandler?.invoke("Failed to save browser settings.")
+            false
         }
     }
 }

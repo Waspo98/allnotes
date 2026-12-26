@@ -24,7 +24,11 @@ class SqlDelightNoteStore(
     private val database: AllNotesDatabase
 ) : NoteStorageBackend {
 
+    override var storageErrorHandler: ((String) -> Unit)? = null
+
     private val queries = database.allNotesQueries
+    private val corruptLock = Any()
+    private val corruptRawPayloads = LinkedHashMap<String, Pair<String?, String?>>()
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -69,19 +73,21 @@ class SqlDelightNoteStore(
             )
         }
 
-        val pages = queries.selectAllPages().executeAsList().map { row ->
-            val blocks = parseBlocks(row.blocks_json)
-            val annotations = parseAnnotations(row.annotations_json)
-            NotePage(
-                id = row.id,
-                sectionId = row.section_id,
-                parentPageId = row.parent_page_id,
-                title = row.title,
-                blocks = blocks,
-                annotations = annotations,
-                isPinned = row.is_pinned != 0L,
-                updatedAtEpochMs = row.updated_at_epoch_ms
-            )
+        val pages = try {
+            queries.selectAllPages().executeAsList().map { row ->
+                NotePage(
+                    id = row.id,
+                    sectionId = row.section_id,
+                    parentPageId = row.parent_page_id,
+                    title = row.title,
+                    blocks = parseBlocks(row.id, row.blocks_json),
+                    annotations = parseAnnotations(row.id, row.annotations_json),
+                    isPinned = row.is_pinned != 0L,
+                    updatedAtEpochMs = row.updated_at_epoch_ms
+                )
+            }
+        } catch (_: Exception) {
+            loadAllPagesChunked()
         }
 
         val tombstones = queries.selectAllDeletedEntities().executeAsList().mapNotNull { row ->
@@ -115,7 +121,10 @@ class SqlDelightNoteStore(
 
             // Delete only removed entities (children first to respect foreign keys cleanly)
             for (existingId in queries.selectPageIds().executeAsList()) {
-                if (existingId !in targetPageIds) queries.deletePage(existingId)
+                if (existingId !in targetPageIds) {
+                    queries.deletePage(existingId)
+                    platformSynchronized(corruptLock) { corruptRawPayloads.remove(existingId) }
+                }
             }
             for (existingId in queries.selectSectionIds().executeAsList()) {
                 if (existingId !in targetSectionIds) queries.deleteSection(existingId)
@@ -156,8 +165,7 @@ class SqlDelightNoteStore(
 
             // Upsert pages in two passes so out-of-order subpages never trip FK checks
             for (page in snapshot.pages) {
-                val blocksJson = json.encodeToString(page.blocks)
-                val annotationsJson = json.encodeToString(page.annotations)
+                val (blocksJson, annotationsJson) = encodePagePayloads(page)
                 queries.insertPage(
                     id = page.id,
                     sectionId = page.sectionId,
@@ -210,6 +218,7 @@ class SqlDelightNoteStore(
     override fun deletePage(pageId: String, revision: Long, deletedAtEpochMs: Long) {
         database.transaction {
             queries.deletePage(pageId)
+            platformSynchronized(corruptLock) { corruptRawPayloads.remove(pageId) }
             if (deletedAtEpochMs > 0L) {
                 queries.upsertDeletedEntity(
                     id = pageId,
@@ -252,8 +261,7 @@ class SqlDelightNoteStore(
      * Directly inserts or updates a single page without rewriting the whole workspace.
      */
     fun savePage(page: NotePage) {
-        val blocksJson = json.encodeToString(page.blocks)
-        val annotationsJson = json.encodeToString(page.annotations)
+        val (blocksJson, annotationsJson) = encodePagePayloads(page)
         queries.insertPage(
             id = page.id,
             sectionId = page.sectionId,
@@ -270,17 +278,37 @@ class SqlDelightNoteStore(
      * Retrieves a single page by ID, deserializing its document blocks.
      */
     fun getPage(pageId: String): NotePage? {
-        val row = queries.selectPageById(pageId).executeAsOneOrNull() ?: return null
-        return NotePage(
-            id = row.id,
-            sectionId = row.section_id,
-            parentPageId = row.parent_page_id,
-            title = row.title,
-            blocks = parseBlocks(row.blocks_json),
-            annotations = parseAnnotations(row.annotations_json),
-            isPinned = row.is_pinned != 0L,
-            updatedAtEpochMs = row.updated_at_epoch_ms
-        )
+        return try {
+            val row = queries.selectPageById(pageId).executeAsOneOrNull() ?: return null
+            NotePage(
+                id = row.id,
+                sectionId = row.section_id,
+                parentPageId = row.parent_page_id,
+                title = row.title,
+                blocks = parseBlocks(row.id, row.blocks_json),
+                annotations = parseAnnotations(row.id, row.annotations_json),
+                isPinned = row.is_pinned != 0L,
+                updatedAtEpochMs = row.updated_at_epoch_ms
+            )
+        } catch (_: Exception) {
+            val summary = queries.selectPageSummaryById(pageId).executeAsOneOrNull() ?: return null
+            val blocksJson = readColumnChunked(summary.blocks_len) { startPos, chunkLen ->
+                queries.selectPageBlocksChunk(startPos.toString(), chunkLen.toString(), summary.id).executeAsOneOrNull().orEmpty()
+            }
+            val annotationsJson = readColumnChunked(summary.annotations_len) { startPos, chunkLen ->
+                queries.selectPageAnnotationsChunk(startPos.toString(), chunkLen.toString(), summary.id).executeAsOneOrNull().orEmpty()
+            }
+            NotePage(
+                id = summary.id,
+                sectionId = summary.section_id,
+                parentPageId = summary.parent_page_id,
+                title = summary.title,
+                blocks = parseBlocks(summary.id, blocksJson),
+                annotations = parseAnnotations(summary.id, annotationsJson),
+                isPinned = summary.is_pinned != 0L,
+                updatedAtEpochMs = summary.updated_at_epoch_ms
+            )
+        }
     }
 
     /**
@@ -288,46 +316,170 @@ class SqlDelightNoteStore(
      */
     fun deletePage(pageId: String) {
         queries.deletePage(pageId)
+        platformSynchronized(corruptLock) { corruptRawPayloads.remove(pageId) }
     }
 
     /**
-     * Retrieves pages matching a text search query across title and block contents.
+     * Retrieves pages matching a text search query across title and decoded block contents.
      */
     fun searchPages(query: String): List<NotePage> {
-        return queries.searchPages(query).executeAsList().map { row ->
+        val escaped = query
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        val lowerQuery = query.lowercase()
+        val rows = try {
+            queries.searchPages(escaped).executeAsList().map { row ->
+                NotePage(
+                    id = row.id,
+                    sectionId = row.section_id,
+                    parentPageId = row.parent_page_id,
+                    title = row.title,
+                    blocks = parseBlocks(row.id, row.blocks_json),
+                    annotations = parseAnnotations(row.id, row.annotations_json),
+                    isPinned = row.is_pinned != 0L,
+                    updatedAtEpochMs = row.updated_at_epoch_ms
+                )
+            }
+        } catch (_: Exception) {
+            loadAllPagesChunked()
+        }
+        return rows.filter { page ->
+            page.title.lowercase().contains(lowerQuery) ||
+                page.blocks.any { blockMatchesQuery(it, lowerQuery) }
+        }
+    }
+
+    private fun loadAllPagesChunked(): List<NotePage> =
+        queries.selectAllPageSummaries().executeAsList().map { summary ->
+            val blocksJson = readColumnChunked(summary.blocks_len) { startPos, chunkLen ->
+                queries.selectPageBlocksChunk(startPos.toString(), chunkLen.toString(), summary.id).executeAsOneOrNull().orEmpty()
+            }
+            val annotationsJson = readColumnChunked(summary.annotations_len) { startPos, chunkLen ->
+                queries.selectPageAnnotationsChunk(startPos.toString(), chunkLen.toString(), summary.id).executeAsOneOrNull().orEmpty()
+            }
             NotePage(
-                id = row.id,
-                sectionId = row.section_id,
-                parentPageId = row.parent_page_id,
-                title = row.title,
-                blocks = parseBlocks(row.blocks_json),
-                annotations = parseAnnotations(row.annotations_json),
-                isPinned = row.is_pinned != 0L,
-                updatedAtEpochMs = row.updated_at_epoch_ms
+                id = summary.id,
+                sectionId = summary.section_id,
+                parentPageId = summary.parent_page_id,
+                title = summary.title,
+                blocks = parseBlocks(summary.id, blocksJson),
+                annotations = parseAnnotations(summary.id, annotationsJson),
+                isPinned = summary.is_pinned != 0L,
+                updatedAtEpochMs = summary.updated_at_epoch_ms
             )
         }
+
+    private fun readColumnChunked(
+        totalLength: Long?,
+        readChunk: (startPos: Long, chunkLen: Long) -> String
+    ): String {
+        val len = totalLength ?: 0L
+        if (len <= 0L) return ""
+        val sb = StringBuilder(len.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+        var pos = 1L
+        while (pos <= len) {
+            val chunk = readChunk(pos, SQL_CHUNK_SIZE)
+            if (chunk.isEmpty()) break
+            sb.append(chunk)
+            pos += SQL_CHUNK_SIZE
+        }
+        return sb.toString()
+    }
+
+    private fun encodePagePayloads(page: NotePage): Pair<String, String> {
+        val quarantined = platformSynchronized(corruptLock) { corruptRawPayloads[page.id] }
+        val blocksJson = if (page.blocks.isEmpty() && quarantined?.first != null) {
+            quarantined.first!!
+        } else {
+            json.encodeToString(page.blocks)
+        }
+        val annotationsJson = if (page.annotations.isEmpty() && quarantined?.second != null) {
+            quarantined.second!!
+        } else {
+            json.encodeToString(page.annotations)
+        }
+        if (quarantined != null) {
+            val nextBlocks = if (page.blocks.isNotEmpty()) null else quarantined.first
+            val nextAnn = if (page.annotations.isNotEmpty()) null else quarantined.second
+            platformSynchronized(corruptLock) {
+                if (nextBlocks == null && nextAnn == null) corruptRawPayloads.remove(page.id)
+                else corruptRawPayloads[page.id] = nextBlocks to nextAnn
+            }
+        }
+        return blocksJson to annotationsJson
+    }
+
+    private fun blockMatchesQuery(block: DocumentBlock, lowerQuery: String): Boolean = when (block) {
+        is DocumentBlock.Heading -> block.text.lowercase().contains(lowerQuery)
+        is DocumentBlock.Paragraph -> block.text.lowercase().contains(lowerQuery)
+        is DocumentBlock.Checklist -> block.title.lowercase().contains(lowerQuery) ||
+            block.items.any { it.text.lowercase().contains(lowerQuery) }
+        is DocumentBlock.BulletList -> block.items.any { it.lowercase().contains(lowerQuery) }
+        is DocumentBlock.Table -> block.headers.any { it.lowercase().contains(lowerQuery) } ||
+            block.rows.any { row -> row.any { it.lowercase().contains(lowerQuery) } }
+        is DocumentBlock.Callout -> block.title.lowercase().contains(lowerQuery) ||
+            block.text.lowercase().contains(lowerQuery)
+        is DocumentBlock.CodeSnippet -> block.code.lowercase().contains(lowerQuery) ||
+            block.language.lowercase().contains(lowerQuery)
+        is DocumentBlock.Divider -> false
+        is DocumentBlock.Attachment -> block.caption.lowercase().contains(lowerQuery) ||
+            block.fileName.lowercase().contains(lowerQuery)
+        is DocumentBlock.Drawing -> block.caption.lowercase().contains(lowerQuery)
     }
 
     private fun parseAccent(accentStr: String): SectionAccentKey {
         return runCatching { SectionAccentKey.valueOf(accentStr) }.getOrDefault(SectionAccentKey.INDIGO)
     }
 
-    private fun parseBlocks(blocksJson: String): List<DocumentBlock> {
+    private fun parseBlocks(pageId: String, blocksJson: String): List<DocumentBlock> {
         return try {
-            json.decodeFromString<List<DocumentBlock>>(blocksJson)
+            json.decodeFromString<List<DocumentBlock>>(blocksJson).also {
+                platformSynchronized(corruptLock) {
+                    val existing = corruptRawPayloads[pageId]
+                    if (existing != null) {
+                        if (existing.second == null) corruptRawPayloads.remove(pageId)
+                        else corruptRawPayloads[pageId] = null to existing.second
+                    }
+                }
+            }
         } catch (e: Exception) {
-            println("AllNotes SQLite: Failed to decode document blocks: ${e.message}")
+            println("AllNotes SQLite: Failed to decode document blocks for $pageId: ${e.message}")
+            platformSynchronized(corruptLock) {
+                val existing = corruptRawPayloads[pageId]
+                corruptRawPayloads[pageId] = blocksJson to existing?.second
+            }
+            storageErrorHandler?.invoke(CORRUPT_PAYLOAD_ERROR)
             emptyList()
         }
     }
 
-    private fun parseAnnotations(annotationsJson: String): List<InkStroke> {
+    private fun parseAnnotations(pageId: String, annotationsJson: String): List<InkStroke> {
         if (annotationsJson.isBlank() || annotationsJson == "[]") return emptyList()
         return try {
-            json.decodeFromString<List<InkStroke>>(annotationsJson)
+            json.decodeFromString<List<InkStroke>>(annotationsJson).also {
+                platformSynchronized(corruptLock) {
+                    val existing = corruptRawPayloads[pageId]
+                    if (existing != null) {
+                        if (existing.first == null) corruptRawPayloads.remove(pageId)
+                        else corruptRawPayloads[pageId] = existing.first to null
+                    }
+                }
+            }
         } catch (e: Exception) {
-            println("AllNotes SQLite: Failed to decode page annotations: ${e.message}")
+            println("AllNotes SQLite: Failed to decode page annotations for $pageId: ${e.message}")
+            platformSynchronized(corruptLock) {
+                val existing = corruptRawPayloads[pageId]
+                corruptRawPayloads[pageId] = existing?.first to annotationsJson
+            }
+            storageErrorHandler?.invoke(CORRUPT_PAYLOAD_ERROR)
             emptyList()
         }
+    }
+
+    companion object {
+        private const val SQL_CHUNK_SIZE = 524_288L
+        private const val CORRUPT_PAYLOAD_ERROR =
+            "Some content on a note could not be decoded; raw data preserved in local storage."
     }
 }
