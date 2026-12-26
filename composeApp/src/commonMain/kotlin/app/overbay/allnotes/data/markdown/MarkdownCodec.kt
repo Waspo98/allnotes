@@ -354,7 +354,10 @@ object MarkdownCodec {
                         if (candidateTrimmed.isEmpty()) {
                             pendingBlanks++
                             index++
-                        } else if (isStructuralMarkdownLine(candidateTrimmed)) {
+                        } else if (
+                            isStructuralMarkdownLine(candidateTrimmed) ||
+                            (isBoldChecklistTitleLine(candidateTrimmed) && index + 1 < rawLines.size && isChecklistLine(rawLines[index + 1].trim()))
+                        ) {
                             break
                         } else {
                             repeat(pendingBlanks) { proseLines.add("") }

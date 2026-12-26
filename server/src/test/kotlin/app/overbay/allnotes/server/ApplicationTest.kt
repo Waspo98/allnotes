@@ -125,6 +125,30 @@ class ApplicationTest {
     }
 
     @Test
+    fun testSyncPostRefusesToOverwriteCorruptServerSnapshot() {
+        val corruptDir = Files.createTempDirectory("allnotes_corrupt_test").toFile()
+        val snapshotFile = File(corruptDir, "workspace_server.json")
+        val corruptBytes = "{ corrupt server file ".toByteArray(Charsets.UTF_8)
+        snapshotFile.writeBytes(corruptBytes)
+        val corruptServer = AllNotesServer(port = 0, dataDir = corruptDir, webDistDir = webDir).apply { start() }
+        val corruptBase = "http://127.0.0.1:${corruptServer.boundPort}"
+        try {
+            val validPayload = serverJson.encodeToString(SampleWorkspaceFactory.createStarterSnapshot())
+            val conn = (URL("$corruptBase/api/v1/sync").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            conn.outputStream.use { it.write(validPayload.toByteArray(Charsets.UTF_8)) }
+            assertEquals(500, conn.responseCode)
+            assertTrue(snapshotFile.readBytes().contentEquals(corruptBytes), "Corrupt server file must be preserved")
+        } finally {
+            corruptServer.stop(0)
+            corruptDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun testStaticFilesServingCorrectContentTypes() {
         val htmlConn = (URL("$baseUrl/index.html").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
