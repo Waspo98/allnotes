@@ -34,12 +34,14 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
+import app.overbay.allnotes.model.DocumentBlock
 import app.overbay.allnotes.model.RichSpanKind
 import app.overbay.allnotes.ui.editor.DocumentEditorPane
 import app.overbay.allnotes.ui.hierarchy.CollapsedWorkspaceRail
@@ -119,15 +121,20 @@ fun WorkspaceScreen(
     }
     val isCompactMobile = windowWidthDp < 680.dp
     val isMediumOverlay = !isCompactMobile && windowWidthDp < 1040.dp
+    val hasModalOpen = state.activeDialog != ActiveDialog.NONE ||
+        state.isBlockInsertSheetOpen ||
+        state.isMobileHierarchySheetOpen ||
+        state.previewAttachment != null ||
+        state.inkState.fullScreenDrawingBlockId != null
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .focusable()
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && !event.isCtrlPressed && !event.isMetaPressed) {
+                if (hasModalOpen || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (!event.isCtrlPressed && !event.isMetaPressed) {
                     when (event.key) {
-                        Key.Escape -> return@onPreviewKeyEvent dismissActiveOverlayOrSearch()
                         Key.PageUp -> {
                             viewModel.dispatch(WorkspaceAction.RequestPageScroll(-1))
                             return@onPreviewKeyEvent true
@@ -137,26 +144,37 @@ fun WorkspaceScreen(
                             return@onPreviewKeyEvent true
                         }
                     }
+                    return@onPreviewKeyEvent false
                 }
-                if (event.type == KeyEventType.KeyDown && (event.isCtrlPressed || event.isMetaPressed)) {
-                    when (event.key) {
-                        Key.B -> {
+                when (event.key) {
+                    Key.B -> {
+                        if (state.activeBlock is DocumentBlock.Paragraph) {
                             viewModel.dispatch(WorkspaceAction.ToggleSelectionSpan(RichSpanKind.BOLD))
                             true
-                        }
-                        Key.I -> {
+                        } else false
+                    }
+                    Key.I -> {
+                        if (state.activeBlock is DocumentBlock.Paragraph) {
                             viewModel.dispatch(WorkspaceAction.ToggleSelectionSpan(RichSpanKind.ITALIC))
                             true
-                        }
-                        Key.U -> {
+                        } else false
+                    }
+                    Key.U -> {
+                        if (state.activeBlock is DocumentBlock.Paragraph) {
                             viewModel.dispatch(WorkspaceAction.ToggleSelectionSpan(RichSpanKind.UNDERLINE))
                             true
-                        }
-                        Key.K -> {
+                        } else false
+                    }
+                    Key.K -> {
+                        if (state.activeBlock is DocumentBlock.Paragraph) {
                             viewModel.dispatch(WorkspaceAction.OpenDialog(ActiveDialog.INSERT_LINK))
                             true
-                        }
-                        Key.Z -> {
+                        } else false
+                    }
+                    Key.Z -> {
+                        if (state.activeBlockId == null) {
+                            false
+                        } else {
                             if (event.isShiftPressed) {
                                 viewModel.dispatch(WorkspaceAction.Redo)
                             } else {
@@ -164,44 +182,56 @@ fun WorkspaceScreen(
                             }
                             true
                         }
-                        Key.Y -> {
+                    }
+                    Key.Y -> {
+                        if (state.activeBlockId == null) {
+                            false
+                        } else {
                             viewModel.dispatch(WorkspaceAction.Redo)
                             true
                         }
-                        Key.N -> {
-                            viewModel.dispatch(WorkspaceAction.CreatePageInstant(asSubpageOfActive = event.isShiftPressed))
-                            true
-                        }
-                        Key.L -> {
-                            if (event.isShiftPressed) {
-                                viewModel.dispatch(WorkspaceAction.InsertChecklist(state.activeBlockId))
-                                true
-                            } else false
-                        }
-                        Key.M -> {
-                            if (event.isShiftPressed && state.activePage != null) {
-                                viewModel.dispatch(WorkspaceAction.OpenDialog(ActiveDialog.MARKDOWN_EXPORT))
-                                true
-                            } else false
-                        }
-                        Key.F -> {
-                            viewModel.dispatch(WorkspaceAction.RequestSearchFocus)
-                            true
-                        }
-                        Key.P -> {
-                            viewModel.dispatch(WorkspaceAction.OpenDialog(ActiveDialog.QUICK_JUMP))
-                            true
-                        }
-                        Key.S -> {
-                            if (event.isShiftPressed) {
-                                viewModel.dispatch(WorkspaceAction.ToggleSelectionSpan(RichSpanKind.STRIKETHROUGH))
-                            } else {
-                                viewModel.dispatch(WorkspaceAction.TriggerSync)
-                            }
-                            true
-                        }
-                        else -> false
                     }
+                    Key.N -> {
+                        viewModel.dispatch(WorkspaceAction.CreatePageInstant(asSubpageOfActive = event.isShiftPressed))
+                        true
+                    }
+                    Key.L -> {
+                        if (event.isShiftPressed) {
+                            viewModel.dispatch(WorkspaceAction.InsertChecklist(state.activeBlockId))
+                            true
+                        } else false
+                    }
+                    Key.M -> {
+                        if (event.isShiftPressed && state.activePage != null) {
+                            viewModel.dispatch(WorkspaceAction.OpenDialog(ActiveDialog.MARKDOWN_EXPORT))
+                            true
+                        } else false
+                    }
+                    Key.F -> {
+                        viewModel.dispatch(WorkspaceAction.RequestSearchFocus)
+                        true
+                    }
+                    Key.P -> {
+                        viewModel.dispatch(WorkspaceAction.OpenDialog(ActiveDialog.QUICK_JUMP))
+                        true
+                    }
+                    Key.S -> {
+                        if (event.isShiftPressed) {
+                            if (state.activeBlock is DocumentBlock.Paragraph) {
+                                viewModel.dispatch(WorkspaceAction.ToggleSelectionSpan(RichSpanKind.STRIKETHROUGH))
+                                true
+                            } else false
+                        } else {
+                            viewModel.dispatch(WorkspaceAction.TriggerSync)
+                            true
+                        }
+                    }
+                    else -> false
+                }
+            }
+            .onKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && !event.isCtrlPressed && !event.isMetaPressed && event.key == Key.Escape) {
+                    dismissActiveOverlayOrSearch()
                 } else {
                     false
                 }
@@ -229,6 +259,8 @@ fun WorkspaceScreen(
 
             ModalNavigationDrawer(
                 drawerState = drawerState,
+                gesturesEnabled = !state.inkState.isAnnotationOverlayActive &&
+                    state.inkState.fullScreenDrawingBlockId == null,
                 drawerContent = {
                     ModalDrawerSheet(
                         modifier = Modifier.width(316.dp),

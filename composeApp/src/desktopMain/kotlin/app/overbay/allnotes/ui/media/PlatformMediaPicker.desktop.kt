@@ -118,33 +118,33 @@ actual fun rememberPlatformAttachmentExporter(
 
 private fun compressDesktopImage(rawBytes: ByteArray): ByteArray {
     return runCatching {
-        val src = Image.makeFromEncoded(rawBytes)
-        val maxDim = 1440
-        val scale = minOf(1f, maxDim.toFloat() / maxOf(src.width, src.height).coerceAtLeast(1))
-        val targetW = (src.width * scale).toInt().coerceAtLeast(1)
-        val targetH = (src.height * scale).toInt().coerceAtLeast(1)
-        val encoded = Surface.makeRasterN32Premul(targetW, targetH).use { surface ->
-            val paint = Paint().apply { isAntiAlias = true }
-            surface.canvas.drawImageRect(
-                image = src,
-                src = Rect.makeWH(src.width.toFloat(), src.height.toFloat()),
-                dst = Rect.makeWH(targetW.toFloat(), targetH.toFloat()),
-                samplingMode = SamplingMode.MITCHELL,
-                paint = paint,
-                strict = true
-            )
-            paint.close()
-            surface.makeImageSnapshot().use { snapshot ->
-                val primary = snapshot.encodeToData(EncodedImageFormat.JPEG, 82)?.bytes
-                if (primary != null && primary.size <= MAX_ATTACHMENT_BYTES) {
-                    primary
-                } else {
-                    snapshot.encodeToData(EncodedImageFormat.JPEG, 64)?.bytes ?: rawBytes
+        Image.makeFromEncoded(rawBytes).use { src ->
+            val maxDim = 1440
+            val scale = minOf(1f, maxDim.toFloat() / maxOf(src.width, src.height).coerceAtLeast(1))
+            val targetW = (src.width * scale).toInt().coerceAtLeast(1)
+            val targetH = (src.height * scale).toInt().coerceAtLeast(1)
+            Surface.makeRasterN32Premul(targetW, targetH).use { surface ->
+                Paint().use { paint ->
+                    paint.isAntiAlias = true
+                    surface.canvas.drawImageRect(
+                        image = src,
+                        src = Rect.makeWH(src.width.toFloat(), src.height.toFloat()),
+                        dst = Rect.makeWH(targetW.toFloat(), targetH.toFloat()),
+                        samplingMode = SamplingMode.MITCHELL,
+                        paint = paint,
+                        strict = true
+                    )
+                }
+                surface.makeImageSnapshot().use { snapshot ->
+                    val primary = snapshot.encodeToData(EncodedImageFormat.JPEG, 82)?.bytes
+                    if (primary != null && primary.size <= MAX_ATTACHMENT_BYTES) {
+                        primary
+                    } else {
+                        snapshot.encodeToData(EncodedImageFormat.JPEG, 64)?.bytes ?: rawBytes
+                    }
                 }
             }
         }
-        src.close()
-        encoded
     }.getOrDefault(rawBytes)
 }
 

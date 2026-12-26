@@ -64,6 +64,29 @@ internal fun WorkspaceSettingsSheet(
     onAction: (WorkspaceAction) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val prefs = state.preferences
+    var endpoint by remember { mutableStateOf(state.syncEndpointUrl) }
+    var useHttp by remember { mutableStateOf(state.useRemoteHttpSync) }
+    var authToken by remember { mutableStateOf(prefs.syncAuthToken) }
+    var autoSync by remember { mutableStateOf(prefs.autoSyncOnEdit) }
+    var showServerDetails by remember { mutableStateOf(useHttp || authToken.isNotBlank()) }
+
+    val draft = SettingsDraftState(
+        endpoint = endpoint,
+        useHttp = useHttp,
+        authToken = authToken,
+        autoSync = autoSync,
+        showServerDetails = showServerDetails,
+        onEndpointChange = { endpoint = it },
+        onUseHttpChange = {
+            useHttp = it
+            if (it) showServerDetails = true
+        },
+        onAuthTokenChange = { authToken = it },
+        onAutoSyncChange = { autoSync = it },
+        onToggleServerDetails = { showServerDetails = !showServerDetails }
+    )
+
     if (isCompactMobile) {
         val sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
@@ -78,6 +101,7 @@ internal fun WorkspaceSettingsSheet(
         ) {
             WorkspaceSettingsContent(
                 state = state,
+                draft = draft,
                 showHeaderClose = false,
                 onAction = onAction,
                 onDismiss = onDismiss,
@@ -106,6 +130,7 @@ internal fun WorkspaceSettingsSheet(
             ) {
                 WorkspaceSettingsContent(
                     state = state,
+                    draft = draft,
                     showHeaderClose = true,
                     onAction = onAction,
                     onDismiss = onDismiss,
@@ -118,20 +143,29 @@ internal fun WorkspaceSettingsSheet(
     }
 }
 
+private class SettingsDraftState(
+    val endpoint: String,
+    val useHttp: Boolean,
+    val authToken: String,
+    val autoSync: Boolean,
+    val showServerDetails: Boolean,
+    val onEndpointChange: (String) -> Unit,
+    val onUseHttpChange: (Boolean) -> Unit,
+    val onAuthTokenChange: (String) -> Unit,
+    val onAutoSyncChange: (Boolean) -> Unit,
+    val onToggleServerDetails: () -> Unit
+)
+
 @Composable
 private fun WorkspaceSettingsContent(
     state: WorkspaceUiState,
+    draft: SettingsDraftState,
     showHeaderClose: Boolean,
     onAction: (WorkspaceAction) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val prefs = state.preferences
-    var endpoint by remember { mutableStateOf(state.syncEndpointUrl) }
-    var useHttp by remember { mutableStateOf(state.useRemoteHttpSync) }
-    var authToken by remember { mutableStateOf(prefs.syncAuthToken) }
-    var autoSync by remember { mutableStateOf(prefs.autoSyncOnEdit) }
-    var showServerDetails by remember { mutableStateOf(useHttp || authToken.isNotBlank()) }
 
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()),
@@ -284,18 +318,15 @@ private fun WorkspaceSettingsContent(
                 SettingsToggleRow(
                     title = "Sync with notes.overbay.app",
                     subtitle = "Keep notebooks synchronized across your phone, desktop, and web",
-                    checked = useHttp,
-                    onCheckedChange = {
-                        useHttp = it
-                        if (it) showServerDetails = true
-                    }
+                    checked = draft.useHttp,
+                    onCheckedChange = draft.onUseHttpChange
                 )
 
                 SettingsToggleRow(
                     title = "Auto-sync while writing",
                     subtitle = "Quietly back up edits in the background",
-                    checked = autoSync,
-                    onCheckedChange = { autoSync = it }
+                    checked = draft.autoSync,
+                    onCheckedChange = draft.onAutoSyncChange
                 )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -304,7 +335,7 @@ private fun WorkspaceSettingsContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(MaterialTheme.shapes.extraSmall)
-                        .clickable { showServerDetails = !showServerDetails }
+                        .clickable { draft.onToggleServerDetails() }
                         .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -315,7 +346,7 @@ private fun WorkspaceSettingsContent(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Icon(
-                        imageVector = if (showServerDetails) AllNotesIcons.ChevronDown else AllNotesIcons.ChevronRight,
+                        imageVector = if (draft.showServerDetails) AllNotesIcons.ChevronDown else AllNotesIcons.ChevronRight,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp)
@@ -323,21 +354,21 @@ private fun WorkspaceSettingsContent(
                 }
 
                 AnimatedVisibility(
-                    visible = showServerDetails,
+                    visible = draft.showServerDetails,
                     enter = expandVertically(AllNotesMotion.spatialFast()) + fadeIn(AllNotesMotion.effectsFast()),
                     exit = shrinkVertically(AllNotesMotion.spatialFast()) + fadeOut(AllNotesMotion.effectsFast())
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
-                            value = endpoint,
-                            onValueChange = { endpoint = it },
+                            value = draft.endpoint,
+                            onValueChange = draft.onEndpointChange,
                             label = { Text("Sync Endpoint URL") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
-                            value = authToken,
-                            onValueChange = { authToken = it },
+                            value = draft.authToken,
+                            onValueChange = draft.onAuthTokenChange,
                             label = { Text("Access Token (optional)") },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
@@ -358,7 +389,7 @@ private fun WorkspaceSettingsContent(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Button(
-                onClick = { onAction(WorkspaceAction.SaveSyncAndAuthSettings(endpoint, useHttp, authToken, autoSync)) },
+                onClick = { onAction(WorkspaceAction.SaveSyncAndAuthSettings(draft.endpoint, draft.useHttp, draft.authToken, draft.autoSync)) },
                 shape = MaterialTheme.shapes.small
             ) {
                 Icon(AllNotesIcons.Sync, contentDescription = null, modifier = Modifier.size(16.dp))

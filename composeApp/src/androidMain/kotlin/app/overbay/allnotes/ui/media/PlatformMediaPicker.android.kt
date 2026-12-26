@@ -17,12 +17,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.UUID
 import kotlin.io.encoding.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -118,44 +121,65 @@ actual fun rememberPlatformAttachmentExporter(
     val scope = rememberCoroutineScope()
     val currentOnExported by rememberUpdatedState(onExported)
     val currentOnError by rememberUpdatedState(onError)
-    var pendingExport by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingExportName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingExportPath by rememberSaveable { mutableStateOf<String?>(null) }
 
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { activityResult ->
-        val pending = pendingExport
-        pendingExport = null
+        val fileName = pendingExportName
+        val tempPath = pendingExportPath
+        pendingExportName = null
+        pendingExportPath = null
         val uri = activityResult.data?.data
-        if (activityResult.resultCode != Activity.RESULT_OK || uri == null || pending == null) {
+        if (activityResult.resultCode != Activity.RESULT_OK || uri == null || fileName == null || tempPath == null) {
+            if (tempPath != null) runCatching { File(tempPath).delete() }
             return@rememberLauncherForActivityResult
         }
-        val (fileName, dataBase64) = pending
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val clean = dataBase64.substringAfter("base64,", dataBase64).trim()
-                    val bytes = Base64.decode(clean)
+                val tempFile = File(tempPath)
+                try {
+                    if (!tempFile.exists()) error("Temporary export data was lost.")
                     appContext.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(bytes)
+                        tempFile.inputStream().use { input -> input.copyTo(out) }
                     } ?: error("Could not open destination stream.")
                     "Saved $fileName"
+                } finally {
+                    runCatching { tempFile.delete() }
                 }
             }
-            result.onSuccess(currentOnExported).onFailure {
-                currentOnError(it.message ?: "Failed to save attachment.")
+            if (result.isNotEmpty()) {
+                currentOnExported(result)
             }
         }
     }
 
     return { fileName, mimeType, dataBase64 ->
         val safeName = fileName.ifBlank { "attachment" }
-        pendingExport = safeName to dataBase64
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = mimeType.ifBlank { "*/*" }
-            putExtra(Intent.EXTRA_TITLE, safeName)
+        scope.launch {
+            val staged = withContext(Dispatchers.IO) {
+                runCatching {
+                    val clean = dataBase64.substringAfter("base64,", dataBase64).trim()
+                    val bytes = Base64.decode(clean)
+                    val tempFile = File(appContext.cacheDir, "pending_export_${UUID.randomUUID()}.bin")
+                    tempFile.writeBytes(bytes)
+                    tempFile.absolutePath
+                }
+            }
+            staged.onSuccess { tempPath ->
+                pendingExportName = safeName
+                pendingExportPath = tempPath
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = mimeType.ifBlank { "*/*" }
+                    putExtra(Intent.EXTRA_TITLE, safeName)
+                }
+                launcher.launch(intent)
+            }.onFailure {
+                currentOnError(it.message ?: "Failed to prepare attachment export.")
+            }
         }
-        launcher.launch(intent)
     }
 }
 
@@ -166,9 +190,29 @@ private fun readExifOrientation(rawBytes: ByteArray): Int = runCatching {
     )
 }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
+private fun decodeSampledBitmap(bytes: ByteArray, maxDim: Int): Bitmap? {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val outW = bounds.outWidth
+        val outH = bounds.outHeight
+        if (outW <= 0 || outH <= 0) return null
+        var sampleSize = 1
+        while (outW / sampleSize > maxDim * 2 || outH / sampleSize > maxDim * 2) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+    } catch (_: OutOfMemoryError) {
+        null
+    } catch (_: Exception) {
+        null
+    }
+}
+
 private fun compressAndOrientAndroidImage(rawBytes: ByteArray): ByteArray {
     val orientation = readExifOrientation(rawBytes)
-    val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size) ?: return rawBytes
+    val decoded = decodeSampledBitmap(rawBytes, maxDim = 1440) ?: return rawBytes
     var scaled: Bitmap = decoded
     var oriented: Bitmap = decoded
     try {
@@ -222,7 +266,9 @@ private fun applyExifMatrix(source: Bitmap, orientation: Int): Bitmap {
 
 actual fun decodeBytesToImageBitmap(bytes: ByteArray): ImageBitmap? {
     return try {
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        decodeSampledBitmap(bytes, maxDim = 2048)?.asImageBitmap()
+    } catch (_: OutOfMemoryError) {
+        null
     } catch (_: Exception) {
         null
     }
