@@ -68,8 +68,9 @@ object MarkdownCodec {
                     }
                 }
                 is DocumentBlock.CodeSnippet -> {
-                    append("```").append(block.language).append('\n')
-                    append(block.code).append("\n```")
+                    val fence = "`".repeat(maxOf(3, longestBacktickRun(block.code) + 1))
+                    append(fence).append(block.language).append('\n')
+                    append(block.code).append('\n').append(fence)
                 }
                 is DocumentBlock.Divider -> {
                     append("---")
@@ -207,10 +208,16 @@ object MarkdownCodec {
                     index++
                 }
                 trimmed.startsWith("```") -> {
-                    val lang = trimmed.removePrefix("```").trim().ifEmpty { "text" }
+                    val fenceLen = trimmed.takeWhile { it == '`' }.length
+                    val fence = "`".repeat(fenceLen)
+                    val lang = trimmed.substring(fenceLen).trim().ifEmpty { "text" }
                     index++
                     val codeLines = mutableListOf<String>()
-                    while (index < rawLines.size && !rawLines[index].trim().startsWith("```")) {
+                    while (index < rawLines.size) {
+                        val closeCandidate = rawLines[index].trim()
+                        if (closeCandidate.startsWith(fence) && closeCandidate.drop(fenceLen).all { it == '`' || it.isWhitespace() }) {
+                            break
+                        }
                         codeLines.add(rawLines[index])
                         index++
                     }
@@ -269,7 +276,23 @@ object MarkdownCodec {
                         )
                     )
                 }
-                trimmed.startsWith("- [ ] ") || trimmed.startsWith("- [x] ") || trimmed.startsWith("- [X] ") -> {
+                isBoldChecklistTitleLine(trimmed) && index + 1 < rawLines.size && isChecklistLine(rawLines[index + 1].trim()) -> {
+                    val title = trimmed.removePrefix("**").removeSuffix("**").trim()
+                    index++
+                    val items = mutableListOf<ChecklistItem>()
+                    while (index < rawLines.size) {
+                        val t = rawLines[index].trim()
+                        val checked = when {
+                            t.startsWith("- [x] ") || t.startsWith("- [X] ") -> true
+                            t.startsWith("- [ ] ") -> false
+                            else -> break
+                        }
+                        items.add(ChecklistItem(id = nextId("chk"), text = t.substring(6), isChecked = checked))
+                        index++
+                    }
+                    blocks.add(DocumentBlock.Checklist(id = nextId("blk"), title = title, items = items))
+                }
+                isChecklistLine(trimmed) -> {
                     val items = mutableListOf<ChecklistItem>()
                     while (index < rawLines.size) {
                         val t = rawLines[index].trim()
@@ -505,7 +528,7 @@ object MarkdownCodec {
                     }
                 }
                 raw[i] == '*' -> {
-                    val close = raw.indexOf('*', i + 1)
+                    val close = findClosingSingleStar(raw, i + 1, endIndex)
                     if (close in (i + 1) until endIndex) {
                         val spanStart = sb.length
                         appendParsedInline(raw, i + 1, close, sb, spans)
@@ -518,7 +541,7 @@ object MarkdownCodec {
                 raw[i] == '[' -> {
                     val closeBracket = raw.indexOf("](", i + 1)
                     val closeParen = if (closeBracket in (i + 1) until endIndex) {
-                        raw.indexOf(')', closeBracket + 2)
+                        findBalancedCloseParen(raw, closeBracket + 2, endIndex)
                     } else -1
                     if (closeBracket in (i + 1) until endIndex && closeParen in (closeBracket + 2) until endIndex) {
                         val url = raw.substring(closeBracket + 2, closeParen)
@@ -533,5 +556,59 @@ object MarkdownCodec {
                 else -> sb.append(raw[i++])
             }
         }
+    }
+
+    private fun isChecklistLine(trimmed: String): Boolean =
+        trimmed.startsWith("- [ ] ") || trimmed.startsWith("- [x] ") || trimmed.startsWith("- [X] ")
+
+    private fun isBoldChecklistTitleLine(trimmed: String): Boolean {
+        if (trimmed.length <= 4 || !trimmed.startsWith("**") || !trimmed.endsWith("**")) return false
+        val inner = trimmed.substring(2, trimmed.length - 2)
+        return inner.isNotBlank() && !inner.contains("**")
+    }
+
+    private fun longestBacktickRun(text: String): Int {
+        var maxRun = 0
+        var run = 0
+        for (ch in text) {
+            if (ch == '`') {
+                run++
+                if (run > maxRun) maxRun = run
+            } else {
+                run = 0
+            }
+        }
+        return maxRun
+    }
+
+    private fun findClosingSingleStar(raw: String, from: Int, endIndex: Int): Int {
+        var j = from
+        while (j < endIndex) {
+            if (raw[j] == '*') {
+                val starStart = j
+                while (j < endIndex && raw[j] == '*') j++
+                val starCount = j - starStart
+                if (starCount == 1) return starStart
+                if (starCount >= 3) return j - 1
+                // Skip exact ** delimiter pair inside italic span (e.g. *Hello**World***)
+            } else {
+                j++
+            }
+        }
+        return -1
+    }
+
+    private fun findBalancedCloseParen(raw: String, urlStart: Int, endIndex: Int): Int {
+        var depth = 0
+        var j = urlStart
+        while (j < endIndex) {
+            when (raw[j]) {
+                '(' -> depth++
+                ')' -> if (depth == 0) return j else depth--
+                ' ', '\t', '\n' -> return -1
+            }
+            j++
+        }
+        return -1
     }
 }

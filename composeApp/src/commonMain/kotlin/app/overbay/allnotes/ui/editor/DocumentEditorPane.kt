@@ -274,7 +274,8 @@ fun DocumentEditorPane(
                                                 titleFocusToken = state.titleFocusRequestToken,
                                                 onTitleFocusConsumed = { tok -> onAction(WorkspaceAction.ConsumeTitleFocusRequest(tok)) },
                                                 onTitleChange = { onAction(WorkspaceAction.UpdateActivePageTitle(it)) },
-                                                onTitleEnter = { onAction(WorkspaceAction.FocusOrAppendTrailingParagraph) }
+                                                onTitleEnter = { onAction(WorkspaceAction.FocusOrAppendTrailingParagraph) },
+                                                onTitleFocused = { onAction(WorkspaceAction.SetActiveBlock(null)) }
                                             )
                                         }
 

@@ -240,12 +240,12 @@ object EditorInputController {
         return when (val current = blocks[idx]) {
             is DocumentBlock.Heading -> {
                 mutable[idx] = DocumentBlock.Paragraph(id = current.id, text = current.text)
-                coalesceParagraphResult(mutable, idx, cursorInBlock = 0, nextToken = nextToken)
+                coalesceParagraphResult(mutable, idx, cursorInBlock = 0, nextToken = nextToken, preserveEmptyMiddle = true)
             }
             is DocumentBlock.Callout -> {
                 if (current.text.isEmpty() && current.title.isEmpty()) {
                     mutable[idx] = DocumentBlock.Paragraph(id = current.id, text = "")
-                    coalesceParagraphResult(mutable, idx, cursorInBlock = 0, nextToken = nextToken)
+                    coalesceParagraphResult(mutable, idx, cursorInBlock = 0, nextToken = nextToken, preserveEmptyMiddle = true)
                 } else EditorMutationResult(blocks, blockId)
             }
             is DocumentBlock.Paragraph -> backspaceParagraphAtStart(mutable, idx, current, nextToken)
@@ -515,13 +515,15 @@ object EditorInputController {
         blocks: List<DocumentBlock>,
         index: Int,
         cursorInBlock: Int,
-        nextToken: () -> Long
+        nextToken: () -> Long,
+        preserveEmptyMiddle: Boolean = false
     ): EditorMutationResult {
         val (coalesced, survivingId, adjustedCursor) = ParagraphFlowEngine.coalesceParagraphAt(
             blocks = blocks,
             index = index,
             cursorInBlock = cursorInBlock,
-            separator = "\n"
+            separator = "\n",
+            preserveEmptyMiddle = preserveEmptyMiddle
         )
         return EditorMutationResult(
             blocks = coalesced,

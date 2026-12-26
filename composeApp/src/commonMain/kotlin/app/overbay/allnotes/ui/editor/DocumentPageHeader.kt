@@ -45,6 +45,7 @@ internal fun DocumentPageHeader(
     onTitleFocusConsumed: (Long) -> Unit,
     onTitleChange: (String) -> Unit,
     onTitleEnter: () -> Unit,
+    onTitleFocused: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -110,7 +111,10 @@ internal fun DocumentPageHeader(
                     .fillMaxWidth()
                     .focusRequester(titleFocusRequester)
                     .then(titleIntoViewModifier)
-                    .onFocusChanged { isTitleFocused = it.isFocused }
+                    .onFocusChanged {
+                        isTitleFocused = it.isFocused
+                        if (it.isFocused) onTitleFocused()
+                    }
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown && event.key == Key.Enter && !event.isShiftPressed) {
                             onTitleEnter()

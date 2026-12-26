@@ -108,19 +108,22 @@ internal fun ToolbarToggleIcon(
     selected: Boolean,
     showTooltip: Boolean = false,
     buttonSize: Dp = 40.dp,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val bgState = animateColorAsState(
-        targetValue = if (selected) colorScheme.secondaryContainer else Color.Transparent,
+        targetValue = if (selected && enabled) colorScheme.secondaryContainer else Color.Transparent,
         animationSpec = AllNotesMotion.effectsFast(),
         label = "ToolbarToggleBg"
     )
-    val iconTint = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant
+    val baseTint = if (selected && enabled) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant
+    val iconTint = if (enabled) baseTint else baseTint.copy(alpha = 0.38f)
 
     StudioTooltip(label = contentDescription, enabled = showTooltip) {
         IconButton(
             onClick = onClick,
+            enabled = enabled,
             modifier = Modifier
                 .size(buttonSize)
                 .focusProperties { canFocus = false }
@@ -170,6 +173,7 @@ internal fun ParagraphInlineFormatButtons(
             ),
             showTooltip = showShortcuts,
             buttonSize = buttonSize,
+            enabled = activeParagraph != null,
             onClick = { onAction(WorkspaceAction.ToggleSelectionSpan(spec.kind)) }
         )
     }
@@ -193,6 +197,7 @@ internal fun ParagraphInlineFormatButtons(
         ),
         showTooltip = showShortcuts,
         buttonSize = buttonSize,
+        enabled = activeParagraph != null,
         onClick = { onAction(WorkspaceAction.OpenDialog(ActiveDialog.INSERT_LINK)) }
     )
 

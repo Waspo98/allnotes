@@ -144,24 +144,16 @@ sealed interface DocumentBlock {
                 val e = span.end.coerceIn(0, len)
                 if (s < e) span.copy(start = s, end = e) else null
             }
-            val wholeBlock = buildList {
-                if (isBold && clamped.none { it.kind == RichSpanKind.BOLD && it.start == 0 && it.end == len }) {
-                    add(RichTextSpan(0, len, RichSpanKind.BOLD))
-                }
-                if (isItalic && clamped.none { it.kind == RichSpanKind.ITALIC && it.start == 0 && it.end == len }) {
-                    add(RichTextSpan(0, len, RichSpanKind.ITALIC))
-                }
-                if (isUnderlined && clamped.none { it.kind == RichSpanKind.UNDERLINE && it.start == 0 && it.end == len }) {
-                    add(RichTextSpan(0, len, RichSpanKind.UNDERLINE))
-                }
-                if (isStrikethrough && clamped.none { it.kind == RichSpanKind.STRIKETHROUGH && it.start == 0 && it.end == len }) {
-                    add(RichTextSpan(0, len, RichSpanKind.STRIKETHROUGH))
-                }
-                if (isHighlighted && clamped.none { it.kind == RichSpanKind.HIGHLIGHT && it.start == 0 && it.end == len }) {
-                    add(RichTextSpan(0, len, RichSpanKind.HIGHLIGHT))
-                }
+            val overriddenKinds = buildSet {
+                if (isBold) add(RichSpanKind.BOLD)
+                if (isItalic) add(RichSpanKind.ITALIC)
+                if (isUnderlined) add(RichSpanKind.UNDERLINE)
+                if (isStrikethrough) add(RichSpanKind.STRIKETHROUGH)
+                if (isHighlighted) add(RichSpanKind.HIGHLIGHT)
             }
-            return clamped + wholeBlock
+            val filtered = if (overriddenKinds.isEmpty()) clamped else clamped.filterNot { it.kind in overriddenKinds }
+            val wholeBlock = overriddenKinds.map { RichTextSpan(0, len, it) }
+            return filtered + wholeBlock
         }
     }
 

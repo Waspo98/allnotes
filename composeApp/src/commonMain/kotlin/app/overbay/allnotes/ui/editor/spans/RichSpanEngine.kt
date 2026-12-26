@@ -136,15 +136,21 @@ object RichSpanEngine {
         val sameKindSpans = spans.filter { it.kind == kind }
         val otherSpans = spans.filterNot { it.kind == kind }
 
+        val normalizedUrl = url?.trim()?.takeIf { it.isNotEmpty() }
+        if (kind == RichSpanKind.LINK && normalizedUrl == null) {
+            val unlinked = sameKindSpans.flatMap { subtractRange(it, s, e) }
+            return normalizeAndCoalesce(textLength, otherSpans + unlinked)
+        }
+
         val fullyCovered = isRangeFullyCovered(sameKindSpans, s, e) &&
             ((kind != RichSpanKind.LINK && kind !in colorKinds) ||
-                sameKindSpans.any { it.start <= s && it.end >= e && it.url == url })
+                sameKindSpans.any { it.start <= s && it.end >= e && it.url?.trim()?.takeIf { u -> u.isNotEmpty() } == normalizedUrl })
 
         val mutatedSameKind = if (fullyCovered) {
             sameKindSpans.flatMap { subtractRange(it, s, e) }
         } else {
             val cleared = sameKindSpans.flatMap { subtractRange(it, s, e) }
-            cleared + RichTextSpan(start = s, end = e, kind = kind, url = url?.trim()?.takeIf { it.isNotEmpty() })
+            cleared + RichTextSpan(start = s, end = e, kind = kind, url = normalizedUrl)
         }
 
         return normalizeAndCoalesce(textLength, otherSpans + mutatedSameKind)
@@ -290,6 +296,19 @@ object RichSpanEngine {
             newSuffix--
         }
 
+        // Avoid splitting UTF-16 surrogate pairs when adjacent emojis share a high surrogate.
+        if (prefix > 0 && prefix < oldText.length &&
+            oldText[prefix - 1].isHighSurrogate() && oldText[prefix].isLowSurrogate()
+        ) {
+            prefix--
+        }
+        if (oldSuffix > prefix && oldSuffix < oldText.length &&
+            oldText[oldSuffix - 1].isHighSurrogate() && oldText[oldSuffix].isLowSurrogate()
+        ) {
+            oldSuffix++
+            newSuffix++
+        }
+
         val delta = newText.length - oldText.length
 
         val shifted = existingSpans.mapNotNull { span ->
@@ -348,12 +367,31 @@ object RichSpanEngine {
     fun mergeParagraphsWithSeparator(
         first: DocumentBlock.Paragraph,
         second: DocumentBlock.Paragraph,
-        separator: String
+        separator: String,
+        preserveEmptyBoundary: Boolean = false
     ): Pair<DocumentBlock.Paragraph, Int> {
         if (first.text.isEmpty()) {
+            if (preserveEmptyBoundary && second.text.isNotEmpty() && separator.isNotEmpty()) {
+                val shift = separator.length
+                val shiftedSpans = second.effectiveSpans().map {
+                    it.copy(start = it.start + shift, end = it.end + shift)
+                }
+                return DocumentBlock.Paragraph(
+                    id = first.id,
+                    text = separator + second.text,
+                    spans = normalizeAndCoalesce(shift + second.text.length, shiftedSpans)
+                ) to 0
+            }
             return second.copy(id = first.id) to 0
         }
         if (second.text.isEmpty()) {
+            if (preserveEmptyBoundary && separator.isNotEmpty()) {
+                return DocumentBlock.Paragraph(
+                    id = first.id,
+                    text = first.text + separator,
+                    spans = first.effectiveSpans()
+                ) to (first.text.length + separator.length)
+            }
             return first to first.text.length
         }
         val joinOffset = first.text.length + separator.length
@@ -440,11 +478,14 @@ object RichSpanEngine {
                     color = resolveFontColor(FontColorOption.fromSpan(span), colorScheme, isDarkTheme),
                     fontWeight = FontWeight.Medium
                 )
-                RichSpanKind.LINK -> SpanStyle(
-                    color = colorScheme.primary,
-                    textDecoration = TextDecoration.Underline,
-                    fontWeight = FontWeight.Medium
-                )
+                RichSpanKind.LINK -> {
+                    if (span.url.isNullOrBlank()) continue
+                    SpanStyle(
+                        color = colorScheme.primary,
+                        textDecoration = TextDecoration.Underline,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
             addStyle(style, s, e)
             if (span.kind == RichSpanKind.LINK && !span.url.isNullOrBlank()) {
@@ -471,15 +512,12 @@ object RichSpanEngine {
     ) {
         val needle = searchQuery.trim()
         if (needle.isEmpty() || text.isEmpty()) return
-        val lowerText = text.lowercase()
-        val lowerNeedle = needle.lowercase()
-        if (lowerNeedle.isEmpty()) return
 
         var searchStart = 0
-        while (searchStart < lowerText.length) {
-            val idx = lowerText.indexOf(lowerNeedle, startIndex = searchStart)
+        while (searchStart < text.length) {
+            val idx = text.indexOf(needle, startIndex = searchStart, ignoreCase = true)
             if (idx < 0) break
-            val end = (idx + lowerNeedle.length).coerceAtMost(text.length)
+            val end = (idx + needle.length).coerceAtMost(text.length)
             if (idx < end) {
                 addStyle(
                     SpanStyle(
@@ -491,7 +529,7 @@ object RichSpanEngine {
                     end
                 )
             }
-            searchStart = idx + lowerNeedle.length.coerceAtLeast(1)
+            searchStart = idx + needle.length.coerceAtLeast(1)
         }
     }
 

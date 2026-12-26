@@ -370,12 +370,16 @@ class WorkspaceViewModel(
     }
 
     internal fun toggleSubpageCollapse(parentPageId: String) {
+        var shouldSelectParent = false
         _uiState.update { state ->
             val activeChildParent = state.activePage?.parentPageId
             val nextSet = if (parentPageId in state.collapsedParentPageIds) state.collapsedParentPageIds - parentPageId
             else state.collapsedParentPageIds + parentPageId
-            val nextPageId = if (parentPageId in nextSet && activeChildParent == parentPageId) parentPageId else state.selectedPageId
-            state.copy(collapsedParentPageIds = nextSet, selectedPageId = nextPageId)
+            shouldSelectParent = parentPageId in nextSet && activeChildParent == parentPageId
+            state.copy(collapsedParentPageIds = nextSet)
+        }
+        if (shouldSelectParent) {
+            selectPage(parentPageId)
         }
     }
 

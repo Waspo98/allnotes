@@ -247,10 +247,12 @@ object BlockMutationEngine {
         text: String
     ): List<DocumentBlock> = blocks.map { block ->
         if (block.id == blockId && block is DocumentBlock.Table) {
+            if (colIndex < 0) return@map block
             val updatedRows = block.rows.mapIndexed { rIdx, row ->
                 if (rIdx == rowIndex) {
-                    row.mapIndexed { cIdx, cell ->
-                        if (cIdx == colIndex) text else cell
+                    val targetSize = maxOf(block.headers.size, row.size, colIndex + 1)
+                    List(targetSize) { cIdx ->
+                        if (cIdx == colIndex) text else row.getOrElse(cIdx) { "" }
                     }
                 } else {
                     row
@@ -268,8 +270,9 @@ object BlockMutationEngine {
         rowData: List<String> = emptyList()
     ): List<DocumentBlock> = blocks.map { block ->
         if (block.id == blockId && block is DocumentBlock.Table) {
+            val targetSize = maxOf(block.headers.size, rowData.size)
             val newRow = if (rowData.isNotEmpty()) {
-                rowData
+                List(targetSize) { cIdx -> rowData.getOrElse(cIdx) { "" } }
             } else {
                 List(block.headers.size) { "" }
             }

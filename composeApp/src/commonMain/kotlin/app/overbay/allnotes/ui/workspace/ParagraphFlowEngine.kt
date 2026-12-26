@@ -142,7 +142,8 @@ object ParagraphFlowEngine {
         blocks: List<DocumentBlock>,
         index: Int,
         cursorInBlock: Int = 0,
-        separator: String = "\n"
+        separator: String = "\n",
+        preserveEmptyMiddle: Boolean = false
     ): Triple<List<DocumentBlock>, String, Int> {
         if (index !in blocks.indices) return Triple(blocks, "", 0)
         val initial = blocks[index] as? DocumentBlock.Paragraph
@@ -152,10 +153,18 @@ object ParagraphFlowEngine {
         var workingIndex = index
         var surviving = initial
         var adjustedCursor = cursorInBlock.coerceIn(0, initial.text.length)
+        val hasPrevPara = mutable.getOrNull(workingIndex - 1) is DocumentBlock.Paragraph
+        val hasNextPara = mutable.getOrNull(workingIndex + 1) is DocumentBlock.Paragraph
+        val keepEmpty = preserveEmptyMiddle && initial.text.isEmpty() && hasPrevPara && hasNextPara
 
         val prev = mutable.getOrNull(workingIndex - 1) as? DocumentBlock.Paragraph
         if (prev != null) {
-            val (mergedPrev, joinOffset) = RichSpanEngine.mergeParagraphsWithSeparator(prev, surviving, separator)
+            val (mergedPrev, joinOffset) = RichSpanEngine.mergeParagraphsWithSeparator(
+                first = prev,
+                second = surviving,
+                separator = separator,
+                preserveEmptyBoundary = keepEmpty
+            )
             adjustedCursor = joinOffset + adjustedCursor
             surviving = mergedPrev
             mutable[workingIndex - 1] = mergedPrev
@@ -165,7 +174,12 @@ object ParagraphFlowEngine {
 
         val next = mutable.getOrNull(workingIndex + 1) as? DocumentBlock.Paragraph
         if (next != null) {
-            val (mergedNext, _) = RichSpanEngine.mergeParagraphsWithSeparator(surviving, next, separator)
+            val (mergedNext, _) = RichSpanEngine.mergeParagraphsWithSeparator(
+                first = surviving,
+                second = next,
+                separator = separator,
+                preserveEmptyBoundary = false
+            )
             surviving = mergedNext
             mutable[workingIndex] = mergedNext
             mutable.removeAt(workingIndex + 1)

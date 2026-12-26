@@ -58,7 +58,10 @@ internal class WorkspaceEditorCoordinator(
         val restored = undoRedo.undo(page.id, page.blocks, page.annotations) ?: return
         repository.updatePageContent(page.id, restored.blocks, restored.annotations, debounced = false)
         syncState()
-        uiState.update { it.copy(structureRevision = it.structureRevision + 1L) }
+        uiState.update { state ->
+            val (s, e) = clampSelectionToBlocks(restored.blocks, state.activeBlockId, state.selectionStart, state.selectionEnd)
+            state.copy(structureRevision = state.structureRevision + 1L, selectionStart = s, selectionEnd = e)
+        }
         scheduleAutoSync()
     }
 
@@ -67,8 +70,28 @@ internal class WorkspaceEditorCoordinator(
         val restored = undoRedo.redo(page.id, page.blocks, page.annotations) ?: return
         repository.updatePageContent(page.id, restored.blocks, restored.annotations, debounced = false)
         syncState()
-        uiState.update { it.copy(structureRevision = it.structureRevision + 1L) }
+        uiState.update { state ->
+            val (s, e) = clampSelectionToBlocks(restored.blocks, state.activeBlockId, state.selectionStart, state.selectionEnd)
+            state.copy(structureRevision = state.structureRevision + 1L, selectionStart = s, selectionEnd = e)
+        }
         scheduleAutoSync()
+    }
+
+    private fun clampSelectionToBlocks(
+        blocks: List<DocumentBlock>,
+        activeBlockId: String?,
+        rawStart: Int,
+        rawEnd: Int
+    ): Pair<Int, Int> {
+        val block = activeBlockId?.let { id -> blocks.firstOrNull { it.id == id } } ?: return 0 to 0
+        val maxLen = when (block) {
+            is DocumentBlock.Paragraph -> block.text.length
+            is DocumentBlock.Heading -> block.text.length
+            is DocumentBlock.Callout -> block.text.length
+            is DocumentBlock.CodeSnippet -> block.code.length
+            else -> return 0 to 0
+        }
+        return rawStart.coerceIn(0, maxLen) to rawEnd.coerceIn(0, maxLen)
     }
 
     fun applyEditorResult(
@@ -190,9 +213,8 @@ internal class WorkspaceEditorCoordinator(
     fun toggleSelectionSpan(kind: RichSpanKind, url: String?, explicitBlockId: String?, explicitStart: Int?, explicitEnd: Int?) {
         val state = uiState.value
         val page = state.activePage ?: return
-        val targetId = explicitBlockId ?: state.activeBlockId
-        val paragraph = (if (targetId != null) page.blocks.firstOrNull { it.id == targetId } as? DocumentBlock.Paragraph else null)
-            ?: page.blocks.filterIsInstance<DocumentBlock.Paragraph>().lastOrNull() ?: return
+        val targetId = explicitBlockId ?: state.activeBlockId ?: return
+        val paragraph = page.blocks.firstOrNull { it.id == targetId } as? DocumentBlock.Paragraph ?: return
         val s = explicitStart ?: if (state.activeBlockId == paragraph.id) state.selectionStart else 0
         val e = explicitEnd ?: if (state.activeBlockId == paragraph.id) state.selectionEnd else paragraph.text.length
         mutateActivePageBlocks(paragraph.id) { blocks ->

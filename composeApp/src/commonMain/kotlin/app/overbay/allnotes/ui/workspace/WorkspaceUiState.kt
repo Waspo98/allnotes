@@ -201,8 +201,15 @@ data class WorkspaceUiState(
     }
 
     val activePage: NotePage? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        pagesForSection.firstOrNull { it.id == selectedPageId }
-            ?: pagesForSection.firstOrNull()
+        val secId = activeSection?.id
+        if (secId != null && selectedPageId.isNotEmpty()) {
+            pages.firstOrNull { it.id == selectedPageId && it.sectionId == secId }
+                ?: pagesForSection.firstOrNull()
+                ?: pages.firstOrNull { it.sectionId == secId }
+        } else {
+            pagesForSection.firstOrNull()
+                ?: secId?.let { sId -> pages.firstOrNull { it.sectionId == sId } }
+        }
     }
 
     val activeBlock: DocumentBlock? by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -268,10 +275,10 @@ internal object PageSnippetExtractor {
             firstMatchingText(block, q)
         } ?: return null
 
-        val hit = matchedText.lowercase().indexOf(q)
+        val hit = matchedText.indexOf(q, ignoreCase = true)
         if (hit < 0) return null
-        val start = maxOf(0, hit - 28)
-        val end = minOf(matchedText.length, hit + q.length + 52)
+        val start = maxOf(0, hit - 28).coerceAtMost(matchedText.length)
+        val end = minOf(matchedText.length, hit + q.length + 52).coerceAtLeast(start)
         val window = buildString(end - start + 4) {
             if (start > 0) append('…')
             var prevSpace = false
@@ -379,12 +386,29 @@ internal object HierarchySelectionResolver {
         }
 
         val pageChanged = pageId != current.selectedPageId
+        val activePageBlocks = effectiveSnap.pages.firstOrNull { it.id == pageId }?.blocks.orEmpty()
         val retainedActiveBlockId = if (pageChanged) {
             null
         } else {
-            val activePageBlocks = effectiveSnap.pages.firstOrNull { it.id == pageId }?.blocks.orEmpty()
             if (activePageBlocks.any { it.id == current.activeBlockId }) current.activeBlockId else null
         }
+        val nextActiveDrawingId = if (pageChanged) {
+            null
+        } else {
+            current.inkState.activeDrawingBlockId?.takeIf { id -> activePageBlocks.any { it.id == id } }
+        }
+        val nextFullScreenDrawingId = if (pageChanged) {
+            null
+        } else {
+            current.inkState.fullScreenDrawingBlockId?.takeIf { id -> activePageBlocks.any { it.id == id } }
+        }
+        val lostActiveDrawing = !pageChanged && current.inkState.activeDrawingBlockId != null && nextActiveDrawingId == null
+        val nextInkState = current.inkState.copy(
+            activeDrawingBlockId = nextActiveDrawingId,
+            fullScreenDrawingBlockId = nextFullScreenDrawingId,
+            isTempButtonEraserActive = if (pageChanged || lostActiveDrawing) false else current.inkState.isTempButtonEraserActive,
+            isInkToolbarVisible = if (lostActiveDrawing && !current.inkState.isAnnotationOverlayActive) false else current.inkState.isInkToolbarVisible
+        )
 
         return current.copy(
             notebooks = effectiveSnap.notebooks,
@@ -394,16 +418,10 @@ internal object HierarchySelectionResolver {
             selectedSectionId = secId,
             selectedPageId = pageId,
             activeBlockId = retainedActiveBlockId,
+            selectionStart = if (retainedActiveBlockId == null) 0 else current.selectionStart,
+            selectionEnd = if (retainedActiveBlockId == null) 0 else current.selectionEnd,
             mobileAccessoryMenu = if (retainedActiveBlockId == null) MobileAccessoryMenu.NONE else current.mobileAccessoryMenu,
-            inkState = if (pageChanged) {
-                current.inkState.copy(
-                    activeDrawingBlockId = null,
-                    fullScreenDrawingBlockId = null,
-                    isTempButtonEraserActive = false
-                )
-            } else {
-                current.inkState
-            },
+            inkState = nextInkState,
             revision = maxOf(effectiveSnap.revision, current.revision)
         )
     }
