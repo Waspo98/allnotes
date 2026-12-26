@@ -156,7 +156,7 @@ fun DrawingBlockContent(
                         isDarkTheme = isDark,
                         stylusOnly = stylusOnlySurface,
                         dryStrokesKey = block.strokes,
-                        onStrokeStarted = {
+                        onStrokeStarted = { _ ->
                             if (inkState.activeDrawingBlockId != block.id) {
                                 onAction(WorkspaceAction.SetActiveDrawingBlock(block.id))
                             }
@@ -214,6 +214,9 @@ fun DrawingBlockContent(
                         detectVerticalDragGestures(
                             onDragEnd = {
                                 onAction(WorkspaceAction.ResizeDrawingBlock(block.id, dragHeightDp))
+                            },
+                            onDragCancel = {
+                                dragHeightDp = block.heightDp
                             },
                             onVerticalDrag = { change, dragAmount ->
                                 change.consume()

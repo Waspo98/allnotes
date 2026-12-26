@@ -119,6 +119,8 @@ object InkPointCodec {
 
     const val PAGE_HEADER_ANCHOR_ID = "__page_header__"
 
+    private fun Float.finiteOr(fallback: Float): Float = if (isFinite()) this else fallback
+
     fun encode(points: List<InkPoint>): String {
         if (points.isEmpty()) return ""
         val sb = StringBuilder(VERSION_PREFIX.length + points.size * 18)
@@ -130,11 +132,16 @@ object InkPointCodec {
         var prevO = 0
         for (i in points.indices) {
             val pt = points[i]
-            val qx = (pt.x.coerceIn(-0.25f, 1.25f) * X_SCALE).roundToInt()
-            val qy = (pt.y.coerceIn(-20_000f, 50_000f) * Y_SCALE).roundToInt()
-            val qp = (pt.pressure.coerceIn(0f, 1f) * 255f).roundToInt()
-            val qt = ((pt.tilt.coerceIn(0f, HALF_PI) / HALF_PI) * 255f).roundToInt()
-            val normOrient = (((pt.orientation + PI_F) % TWO_PI) + TWO_PI) % TWO_PI
+            val sx = pt.x.finiteOr(0f).coerceIn(-0.25f, 1.25f)
+            val sy = pt.y.finiteOr(0f).coerceIn(-20_000f, 50_000f)
+            val sp = pt.pressure.finiteOr(0.5f).coerceIn(0f, 1f)
+            val st = pt.tilt.finiteOr(0f).coerceIn(0f, HALF_PI)
+            val so = pt.orientation.finiteOr(0f)
+            val qx = (sx * X_SCALE).roundToInt()
+            val qy = (sy * Y_SCALE).roundToInt()
+            val qp = (sp * 255f).roundToInt()
+            val qt = ((st / HALF_PI) * 255f).roundToInt()
+            val normOrient = (((so + PI_F) % TWO_PI) + TWO_PI) % TWO_PI
             val qo = ((normOrient / TWO_PI) * 255f).roundToInt().coerceIn(0, 255)
             if (i > 0) sb.append(';')
             if (i == 0) {

@@ -33,7 +33,7 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
     var isDarkTheme: Boolean = false
     var stylusOnly: Boolean = true
 
-    var onStrokeStarted: () -> Unit = {}
+    var onStrokeStarted: (startYDp: Float) -> Unit = {}
     var onStrokeCommitted: (
         points: List<InkPoint>,
         tool: InkToolId,
@@ -43,9 +43,9 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
     ) -> Unit = { _, _, _, _, _ -> }
     var onEraseCommitted: (eraserPoints: List<InkPoint>, eraserRadiusDp: Float) -> Unit = { _, _ -> }
 
-    private val density: Float = resources.displayMetrics.density
+    private val currentDensity: Float get() = resources.displayMetrics.density
     private val motionPredictor: MotionEventPredictor = MotionEventPredictor.newInstance(this)
-    private val overlayView = FrontBufferedOverlayView(context, density)
+    private val overlayView = FrontBufferedOverlayView(context)
     private val layerBridge: FrontBufferedLayerBridge
 
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
@@ -88,6 +88,16 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
     }
 
     override fun onDetachedFromWindow() {
+        activePointerId = MotionEvent.INVALID_POINTER_ID
+        frontBufferHasInk = false
+        liveRealPoints.clear()
+        deltaTracker.clear()
+        overlayView.clearStrokeOverlays()
+        overlayView.clearHover()
+        if (lastPrimaryButtonDown) {
+            lastPrimaryButtonDown = false
+            PlatformStylusBridge.emitPrimaryButtonChanged(false)
+        }
         layerBridge.detach()
         super.onDetachedFromWindow()
     }
@@ -133,7 +143,7 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
         if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
             val vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
             if (abs(vScroll) > 0.001f) {
-                PlatformStylusBridge.emitVerticalScrollDelta(-vScroll * 64f * density)
+                PlatformStylusBridge.emitVerticalScrollDelta(-vScroll * 64f * currentDensity)
                 return true
             }
         }
@@ -186,6 +196,7 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
                     return true
                 }
                 val w = width.toFloat().coerceAtLeast(1f)
+                val density = currentDensity
                 for (h in 0 until event.historySize) {
                     liveRealPoints.add(event.extractHistoricalInkPoint(trackedIdx, h, w, density))
                 }
@@ -211,6 +222,7 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
         overlayView.clearHover()
 
         val w = width.toFloat().coerceAtLeast(1f)
+        val density = currentDensity
         activePointerId = event.getPointerId(pointerIdx)
         activeToolForStroke = resolveEffectiveTool(event, pointerIdx)
         activeColorForStroke = inkState.activeColor
@@ -221,7 +233,7 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
         strokeStartYDp = firstPt.y
         frontBufferHasInk = false
         liveRealPoints.add(firstPt)
-        onStrokeStarted()
+        onStrokeStarted(strokeStartYDp)
 
         val startDelta = deltaTracker.begin(
             firstPoint = firstPt,
@@ -255,9 +267,12 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
     }
 
     private fun appendMovePoints(event: MotionEvent, trackedIdx: Int) {
+        val density = currentDensity
         val liveTool = resolveEffectiveTool(event, trackedIdx)
+        val w = width.toFloat().coerceAtLeast(1f)
         if (liveTool != activeToolForStroke && liveRealPoints.size <= 2) {
             val switchedToEraser = !activeToolForStroke.isEraser && liveTool.isEraser
+            val switchedFromEraser = activeToolForStroke.isEraser && !liveTool.isEraser
             activeToolForStroke = liveTool
             activeWidthDpForStroke = inkState.widthDpFor(liveTool)
             if (switchedToEraser) {
@@ -266,10 +281,28 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
                     layerBridge.cancelActive()
                 }
                 overlayView.clearFallbackWet()
+            } else if (switchedFromEraser) {
+                overlayView.clearStrokeOverlays()
+                val firstPt = liveRealPoints.firstOrNull()
+                if (firstPt != null) {
+                    val startDelta = deltaTracker.begin(
+                        firstPoint = firstPt,
+                        tool = activeToolForStroke,
+                        colorToken = activeColorForStroke,
+                        widthDp = activeWidthDpForStroke,
+                        isDark = isDarkTheme,
+                        density = density,
+                        contentWidthPx = w
+                    )
+                    if (layerBridge.renderDelta(startDelta)) {
+                        frontBufferHasInk = true
+                    } else {
+                        motionPredictor.record(event)
+                    }
+                }
             }
         }
 
-        val w = width.toFloat().coerceAtLeast(1f)
         val deltaPoints = ArrayList<InkPoint>(event.historySize + 1)
         for (h in 0 until event.historySize) {
             deltaPoints.add(event.extractHistoricalInkPoint(trackedIdx, h, w, density))
@@ -339,7 +372,7 @@ internal class FrontBufferedInkView(context: Context) : FrameLayout(context) {
                 colorToken = color,
                 widthDp = widthDp,
                 isDark = isDarkTheme,
-                density = density,
+                density = currentDensity,
                 contentWidthPx = w
             )
         } else null

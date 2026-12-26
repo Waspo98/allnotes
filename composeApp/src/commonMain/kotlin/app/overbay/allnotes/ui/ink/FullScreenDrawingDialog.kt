@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -27,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -149,60 +151,68 @@ fun FullScreenDrawingDialog(
                         }
                     }
 
-                    // Full-bleed low-latency canvas
+                    // Bounded low-latency canvas matching document width so strokes scale 1:1 inline
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth()
-                            .onSizeChanged { sz ->
-                                canvasWidthDp = with(density) { sz.width.toDp().value }.coerceAtLeast(160f)
-                            }
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.TopCenter
                     ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            with(InkBrushRenderer) {
-                                drawPaperBackground(block.background, lineColor, block.backgroundSpacingDp)
-                                for ((stroke, pts) in decodedStrokes) {
-                                    drawStroke(
-                                        stroke = stroke,
-                                        isDark = isDark,
-                                        contentWidthPx = size.width,
-                                        decodedPoints = pts
-                                    )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .widthIn(max = 720.dp)
+                                .clipToBounds()
+                                .onSizeChanged { sz ->
+                                    canvasWidthDp = with(density) { sz.width.toDp().value }.coerceAtLeast(160f)
+                                }
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                with(InkBrushRenderer) {
+                                    drawPaperBackground(block.background, lineColor, block.backgroundSpacingDp)
+                                    for ((stroke, pts) in decodedStrokes) {
+                                        drawStroke(
+                                            stroke = stroke,
+                                            isDark = isDark,
+                                            contentWidthPx = size.width,
+                                            decodedPoints = pts
+                                        )
+                                    }
                                 }
                             }
-                        }
 
-                        PlatformInkSurface(
-                            inkState = inkState,
-                            isDarkTheme = isDark,
-                            stylusOnly = inkState.shouldRejectFingerInk,
-                            dryStrokesKey = block.strokes,
-                            onStrokeStarted = {},
-                            onStrokeCommitted = { rawPoints, tool, color, widthDp, _ ->
-                                val simplified = InkPointCodec.simplify(rawPoints, canvasWidthDp)
-                                val stroke = InkStroke(
-                                    id = "stk-${Uuid.random().toHexString().take(10)}",
-                                    tool = tool,
-                                    color = color,
-                                    widthDp = widthDp,
-                                    packedPoints = InkPointCodec.encode(simplified)
-                                )
-                                val maxY = rawPoints.maxOfOrNull { it.y } ?: 0f
-                                val autoExpand = if (maxY > block.heightDp - 24f) maxY + 48f else null
-                                onAction(WorkspaceAction.AppendDrawingStroke(block.id, stroke, autoExpand))
-                            },
-                            onEraseCommitted = { eraserPoints, radiusDp ->
-                                onAction(
-                                    WorkspaceAction.EraseDrawingStrokes(
-                                        blockId = block.id,
-                                        eraserPoints = eraserPoints,
-                                        eraserRadiusDp = radiusDp,
-                                        contentWidthDp = canvasWidthDp
+                            PlatformInkSurface(
+                                inkState = inkState,
+                                isDarkTheme = isDark,
+                                stylusOnly = inkState.shouldRejectFingerInk,
+                                dryStrokesKey = block.strokes,
+                                onStrokeStarted = { _ -> },
+                                onStrokeCommitted = { rawPoints, tool, color, widthDp, _ ->
+                                    val simplified = InkPointCodec.simplify(rawPoints, canvasWidthDp)
+                                    val stroke = InkStroke(
+                                        id = "stk-${Uuid.random().toHexString().take(10)}",
+                                        tool = tool,
+                                        color = color,
+                                        widthDp = widthDp,
+                                        packedPoints = InkPointCodec.encode(simplified)
                                     )
-                                )
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                                    val maxY = rawPoints.maxOfOrNull { it.y } ?: 0f
+                                    val autoExpand = if (maxY > block.heightDp - 24f) maxY + 48f else null
+                                    onAction(WorkspaceAction.AppendDrawingStroke(block.id, stroke, autoExpand))
+                                },
+                                onEraseCommitted = { eraserPoints, radiusDp ->
+                                    onAction(
+                                        WorkspaceAction.EraseDrawingStrokes(
+                                            blockId = block.id,
+                                            eraserPoints = eraserPoints,
+                                            eraserRadiusDp = radiusDp,
+                                            contentWidthDp = canvasWidthDp
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                 }
 

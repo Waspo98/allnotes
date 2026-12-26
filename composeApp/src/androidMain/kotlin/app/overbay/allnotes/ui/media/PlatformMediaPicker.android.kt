@@ -138,19 +138,21 @@ actual fun rememberPlatformAttachmentExporter(
         }
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                val tempFile = File(tempPath)
-                try {
-                    if (!tempFile.exists()) error("Temporary export data was lost.")
-                    appContext.contentResolver.openOutputStream(uri)?.use { out ->
-                        tempFile.inputStream().use { input -> input.copyTo(out) }
-                    } ?: error("Could not open destination stream.")
-                    "Saved $fileName"
-                } finally {
-                    runCatching { tempFile.delete() }
+                runCatching {
+                    val tempFile = File(tempPath)
+                    try {
+                        if (!tempFile.exists()) error("Temporary export data was lost.")
+                        appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                            tempFile.inputStream().use { input -> input.copyTo(out) }
+                        } ?: error("Could not open destination stream.")
+                        "Saved $fileName"
+                    } finally {
+                        runCatching { tempFile.delete() }
+                    }
                 }
             }
-            if (result.isNotEmpty()) {
-                currentOnExported(result)
+            result.onSuccess(currentOnExported).onFailure {
+                currentOnError(it.message ?: "Failed to save attachment.")
             }
         }
     }

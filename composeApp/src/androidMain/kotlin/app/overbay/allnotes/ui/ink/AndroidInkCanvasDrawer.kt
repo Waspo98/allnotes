@@ -334,14 +334,17 @@ internal class AndroidInkCanvasDrawer {
     }
 }
 
+private fun Float.finiteOr(fallback: Float): Float = if (isFinite()) this else fallback
+
 internal fun MotionEvent.extractInkPoint(pointerIndex: Int, widthPx: Float, density: Float): InkPoint {
     val w = widthPx.coerceAtLeast(1f)
+    val safeDensity = density.finiteOr(1f).coerceAtLeast(0.5f)
     return InkPoint(
-        x = (getX(pointerIndex) / w).coerceIn(-0.1f, 1.1f),
-        y = getY(pointerIndex) / density,
-        pressure = getPressure(pointerIndex).coerceIn(0f, 1f),
-        tilt = getAxisValue(MotionEvent.AXIS_TILT, pointerIndex).coerceAtLeast(0f),
-        orientation = getOrientation(pointerIndex)
+        x = (getX(pointerIndex).finiteOr(0f) / w).coerceIn(-0.1f, 1.1f),
+        y = getY(pointerIndex).finiteOr(0f) / safeDensity,
+        pressure = getPressure(pointerIndex).finiteOr(0.5f).coerceIn(0f, 1f),
+        tilt = getAxisValue(MotionEvent.AXIS_TILT, pointerIndex).finiteOr(0f).coerceAtLeast(0f),
+        orientation = getOrientation(pointerIndex).finiteOr(0f)
     )
 }
 
@@ -352,12 +355,13 @@ internal fun MotionEvent.extractHistoricalInkPoint(
     density: Float
 ): InkPoint {
     val w = widthPx.coerceAtLeast(1f)
+    val safeDensity = density.finiteOr(1f).coerceAtLeast(0.5f)
     return InkPoint(
-        x = (getHistoricalX(pointerIndex, historyPos) / w).coerceIn(-0.1f, 1.1f),
-        y = getHistoricalY(pointerIndex, historyPos) / density,
-        pressure = getHistoricalPressure(pointerIndex, historyPos).coerceIn(0f, 1f),
-        tilt = getHistoricalAxisValue(MotionEvent.AXIS_TILT, pointerIndex, historyPos).coerceAtLeast(0f),
-        orientation = getHistoricalOrientation(pointerIndex, historyPos)
+        x = (getHistoricalX(pointerIndex, historyPos).finiteOr(0f) / w).coerceIn(-0.1f, 1.1f),
+        y = getHistoricalY(pointerIndex, historyPos).finiteOr(0f) / safeDensity,
+        pressure = getHistoricalPressure(pointerIndex, historyPos).finiteOr(0.5f).coerceIn(0f, 1f),
+        tilt = getHistoricalAxisValue(MotionEvent.AXIS_TILT, pointerIndex, historyPos).finiteOr(0f).coerceAtLeast(0f),
+        orientation = getHistoricalOrientation(pointerIndex, historyPos).finiteOr(0f)
     )
 }
 

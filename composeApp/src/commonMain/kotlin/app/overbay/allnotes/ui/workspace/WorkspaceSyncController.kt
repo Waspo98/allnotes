@@ -4,6 +4,7 @@ import app.overbay.allnotes.data.HttpSyncProvider
 import app.overbay.allnotes.data.LocalLoopbackSyncProvider
 import app.overbay.allnotes.data.NoteRepository
 import app.overbay.allnotes.data.SyncStatus
+import app.overbay.allnotes.data.platformSynchronized
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -21,7 +22,9 @@ internal class WorkspaceSyncController(
     private val onSettingsSaved: (endpointUrl: String, useRemoteHttp: Boolean) -> Unit
 ) {
     private val syncMutex = Mutex()
+    private val queueLock = Any()
     private var debounceJob: Job? = null
+    private var syncRunning = false
     private var syncQueued = false
 
     fun syncOnLaunchIfEnabled() {
@@ -84,16 +87,31 @@ internal class WorkspaceSyncController(
     }
 
     private fun enqueueSync(run: suspend () -> Result<*>) {
-        if (syncMutex.isLocked) {
-            syncQueued = true
-            return
+        val shouldStart = platformSynchronized(queueLock) {
+            if (syncRunning) {
+                syncQueued = true
+                false
+            } else {
+                syncRunning = true
+                true
+            }
         }
+        if (!shouldStart) return
         scope.launch {
             syncMutex.withLock {
                 onStatusChange(SyncStatus.SYNCING)
                 var result = run()
-                while (syncQueued) {
-                    syncQueued = false
+                while (true) {
+                    val runAgain = platformSynchronized(queueLock) {
+                        if (syncQueued) {
+                            syncQueued = false
+                            true
+                        } else {
+                            syncRunning = false
+                            false
+                        }
+                    }
+                    if (!runAgain) break
                     result = repository.syncWithServer()
                 }
                 onStatusChange(if (result.isSuccess) SyncStatus.SYNCED else SyncStatus.OFFLINE)

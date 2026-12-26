@@ -17,9 +17,10 @@ import app.overbay.allnotes.model.InkToolId
  */
 @SuppressLint("ViewConstructor")
 internal class FrontBufferedOverlayView(
-    context: Context,
-    private val density: Float
+    context: Context
 ) : View(context) {
+
+    private val density: Float get() = resources.displayMetrics.density
 
     private val drawer = AndroidInkCanvasDrawer()
     private var fallbackWetFrame: WetStrokeFrame? = null

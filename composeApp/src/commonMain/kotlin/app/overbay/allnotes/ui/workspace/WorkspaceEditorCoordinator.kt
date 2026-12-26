@@ -3,6 +3,7 @@ package app.overbay.allnotes.ui.workspace
 import app.overbay.allnotes.data.NoteRepository
 import app.overbay.allnotes.data.currentEpochMillis
 import app.overbay.allnotes.model.DocumentBlock
+import app.overbay.allnotes.model.InkPointCodec
 import app.overbay.allnotes.model.InkStroke
 import app.overbay.allnotes.model.RichSpanKind
 import app.overbay.allnotes.ui.editor.spans.FontColorOption
@@ -113,8 +114,13 @@ internal class WorkspaceEditorCoordinator(
                 undoRedo.recordBeforeMutation(
                     livePage.id, livePage.blocks, livePage.annotations, coalesce, computed.activeBlockId, currentEpochMillis()
                 )
+                val reconciledAnnotations = reconcileAnnotationsForBlocks(
+                    newBlocks = computed.blocks,
+                    annotations = livePage.annotations,
+                    replacementBlockId = if (computed.isStructuralConversion) computed.activeBlockId else null
+                )
                 didMutate = true
-                livePage.copy(blocks = computed.blocks) to computed
+                livePage.copy(blocks = computed.blocks, annotations = reconciledAnnotations) to computed
             }
         } ?: return
 
@@ -194,7 +200,8 @@ internal class WorkspaceEditorCoordinator(
                 undoRedo.recordBeforeMutation(
                     livePage.id, livePage.blocks, livePage.annotations, debounced, keepBlockActive ?: activeBefore, currentEpochMillis()
                 )
-                livePage.copy(blocks = updatedBlocks) to true
+                val reconciledAnnotations = reconcileAnnotationsForBlocks(updatedBlocks, livePage.annotations)
+                livePage.copy(blocks = updatedBlocks, annotations = reconciledAnnotations) to true
             }
         } ?: return
         if (!didMutate) return
@@ -313,7 +320,12 @@ internal class WorkspaceEditorCoordinator(
         if (idx < 0) return
         undoRedo.recordBeforeMutation(page.id, page.blocks, page.annotations)
         val updated = ParagraphFlowEngine.coalesceAcrossRemovedIndex(page.blocks, idx)
-        repository.updatePageBlocks(page.id, updated)
+        val updatedAnnotations = reconcileAnnotationsForBlocks(updated, page.annotations)
+        if (updatedAnnotations !== page.annotations) {
+            repository.updatePageContent(page.id, updated, updatedAnnotations)
+        } else {
+            repository.updatePageBlocks(page.id, updated)
+        }
         syncState()
         uiState.update {
             val clearedActive = it.activeBlockId == blockId || updated.none { b -> b.id == it.activeBlockId }
@@ -329,6 +341,30 @@ internal class WorkspaceEditorCoordinator(
             )
         }
         scheduleAutoSync()
+    }
+
+    private fun reconcileAnnotationsForBlocks(
+        newBlocks: List<DocumentBlock>,
+        annotations: List<InkStroke>,
+        replacementBlockId: String? = null
+    ): List<InkStroke> {
+        if (annotations.isEmpty()) return annotations
+        val survivingIds = newBlocks.mapTo(HashSet(newBlocks.size)) { it.id }
+        val validReplacement = replacementBlockId?.takeIf { it in survivingIds }
+        var changed = false
+        val out = ArrayList<InkStroke>(annotations.size)
+        for (stroke in annotations) {
+            val anchorId = stroke.anchorBlockId
+            if (anchorId == null || anchorId == InkPointCodec.PAGE_HEADER_ANCHOR_ID || anchorId in survivingIds) {
+                out.add(stroke)
+            } else if (validReplacement != null) {
+                out.add(stroke.copy(anchorBlockId = validReplacement))
+                changed = true
+            } else {
+                changed = true
+            }
+        }
+        return if (changed) out else annotations
     }
 
     private fun insertNewlineIntoParagraph(

@@ -33,7 +33,7 @@ internal fun ComposePointerInkSurface(
     inkState: InkToolState,
     isDarkTheme: Boolean,
     stylusOnly: Boolean,
-    onStrokeStarted: () -> Unit,
+    onStrokeStarted: (startYDp: Float) -> Unit,
     onStrokeCommitted: (
         points: List<InkPoint>,
         tool: InkToolId,
@@ -47,7 +47,7 @@ internal fun ComposePointerInkSurface(
     ) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val density = LocalDensity.current.density
+    val density = LocalDensity.current.density.takeIf { it.isFinite() && it > 0f } ?: 1f
     val eraserRingColor = MaterialTheme.colorScheme.error
     val latestInkState by rememberUpdatedState(inkState)
     val latestOnStarted by rememberUpdatedState(onStrokeStarted)
@@ -67,107 +67,123 @@ internal fun ComposePointerInkSurface(
             .fillMaxSize()
             .onSizeChanged { surfaceWidthPx = it.width.coerceAtLeast(1) }
             .pointerInput(stylusOnly, density) {
-                awaitPointerEventScope {
-                    var activePointerId: Long? = null
-                    var startYDp = 0f
+                try {
+                    awaitPointerEventScope {
+                        var activePointerId: Long? = null
+                        var startYDp = 0f
 
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull() ?: continue
-                        val ptrType = change.type
-                        val isStylusOrEraser = ptrType == PointerType.Stylus || ptrType == PointerType.Eraser
-                        if (stylusOnly && ptrType == PointerType.Touch) {
-                            continue
+                        fun toInkPoint(xPx: Float, yPx: Float, rawPressure: Float, fallbackPressure: Float): InkPoint {
+                            val w = surfaceWidthPx.toFloat().coerceAtLeast(1f)
+                            val safeX = if (xPx.isFinite()) xPx else 0f
+                            val safeY = if (yPx.isFinite()) yPx else 0f
+                            val p = rawPressure.takeIf { it.isFinite() && it > 0f } ?: fallbackPressure
+                            return InkPoint(
+                                x = (safeX / w).coerceIn(-0.1f, 1.1f),
+                                y = safeY / density,
+                                pressure = p.coerceIn(0f, 1f)
+                            )
                         }
 
-                        when (event.type) {
-                            PointerEventType.Enter, PointerEventType.Move -> {
-                                if (activePointerId == null && !change.pressed) {
-                                    hoverOffset = change.position
-                                } else if (activePointerId != null) {
-                                    val tracked = event.changes.firstOrNull { it.id.value == activePointerId } ?: continue
-                                    if (tracked.pressed) {
-                                        val w = surfaceWidthPx.toFloat().coerceAtLeast(1f)
-                                        val historical = tracked.historical
-                                        for (h in historical) {
-                                            livePoints.add(
-                                                InkPoint(
-                                                    x = (h.position.x / w).coerceIn(-0.1f, 1.1f),
-                                                    y = h.position.y / density,
-                                                    pressure = tracked.pressure.takeIf { it > 0f } ?: 0.55f
-                                                )
-                                            )
-                                        }
-                                        livePoints.add(
-                                            InkPoint(
-                                                x = (tracked.position.x / w).coerceIn(-0.1f, 1.1f),
-                                                y = tracked.position.y / density,
-                                                pressure = tracked.pressure.takeIf { it > 0f } ?: 0.55f
-                                            )
-                                        )
-                                        tracked.consume()
-                                        hoverOffset = tracked.position
-                                        liveVersion++
+                        fun finalizeActiveStroke() {
+                            val committed = livePoints.toList()
+                            val tool = activeStrokeTool
+                            val color = activeStrokeColor
+                            val widthDp = activeStrokeWidthDp
+                            livePoints.clear()
+                            activePointerId = null
+                            liveVersion++
+                            if (committed.isNotEmpty()) {
+                                if (tool.isEraser) {
+                                    latestOnEraseCommitted(committed, widthDp * 0.55f)
+                                } else {
+                                    latestOnStrokeCommitted(committed, tool, color, widthDp, startYDp)
+                                }
+                            }
+                        }
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val eligibleChanges = event.changes.filter { c ->
+                                !stylusOnly || c.type != PointerType.Touch
+                            }
+                            if (eligibleChanges.isEmpty()) continue
+
+                            when (event.type) {
+                                PointerEventType.Enter, PointerEventType.Move -> {
+                                    if (activePointerId == null) {
+                                        val hoverChange = eligibleChanges.firstOrNull { !it.pressed }
+                                        if (hoverChange != null) hoverOffset = hoverChange.position
                                     } else {
-                                        // Pointer was released or canceled outside normal Release delivery
-                                        livePoints.clear()
-                                        activePointerId = null
-                                        liveVersion++
-                                    }
-                                }
-                            }
-                            PointerEventType.Exit -> {
-                                hoverOffset = null
-                            }
-                            PointerEventType.Press -> {
-                                if (ptrType == PointerType.Mouse && !event.buttons.isPrimaryPressed) {
-                                    continue
-                                }
-                                if (activePointerId == null) {
-                                    val state = latestInkState
-                                    val tool = if (ptrType == PointerType.Eraser) InkToolId.ERASER else state.effectiveTool
-                                    activePointerId = change.id.value
-                                    activeStrokeTool = tool
-                                    activeStrokeColor = state.activeColor
-                                    activeStrokeWidthDp = state.widthDpFor(tool)
-                                    val w = surfaceWidthPx.toFloat().coerceAtLeast(1f)
-                                    val firstPt = InkPoint(
-                                        x = (change.position.x / w).coerceIn(-0.1f, 1.1f),
-                                        y = change.position.y / density,
-                                        pressure = change.pressure.takeIf { it > 0f } ?: if (isStylusOrEraser) 0.5f else 0.6f
-                                    )
-                                    startYDp = firstPt.y
-                                    livePoints.clear()
-                                    livePoints.add(firstPt)
-                                    hoverOffset = change.position
-                                    change.consume()
-                                    liveVersion++
-                                    latestOnStarted()
-                                }
-                            }
-                            PointerEventType.Release -> {
-                                val tracked = event.changes.firstOrNull { it.id.value == activePointerId }
-                                if (tracked != null) {
-                                    val committed = livePoints.toList()
-                                    val tool = activeStrokeTool
-                                    val color = activeStrokeColor
-                                    val widthDp = activeStrokeWidthDp
-                                    livePoints.clear()
-                                    activePointerId = null
-                                    tracked.consume()
-                                    liveVersion++
-                                    if (committed.isNotEmpty()) {
-                                        if (tool.isEraser) {
-                                            latestOnEraseCommitted(committed, widthDp * 0.55f)
+                                        val tracked = event.changes.firstOrNull { it.id.value == activePointerId }
+                                        val mouseReleased = tracked?.type == PointerType.Mouse && !event.buttons.isPrimaryPressed
+                                        if (tracked == null || !tracked.pressed || mouseReleased) {
+                                            finalizeActiveStroke()
                                         } else {
-                                            latestOnStrokeCommitted(committed, tool, color, widthDp, startYDp)
+                                            val isStylusOrEraser = tracked.type == PointerType.Stylus || tracked.type == PointerType.Eraser
+                                            val fallbackP = if (isStylusOrEraser) 0.5f else 0.55f
+                                            for (h in tracked.historical) {
+                                                livePoints.add(toInkPoint(h.position.x, h.position.y, tracked.pressure, fallbackP))
+                                            }
+                                            livePoints.add(toInkPoint(tracked.position.x, tracked.position.y, tracked.pressure, fallbackP))
+                                            tracked.consume()
+                                            hoverOffset = tracked.position
+                                            liveVersion++
                                         }
                                     }
                                 }
+                                PointerEventType.Exit -> {
+                                    hoverOffset = null
+                                    val trackedId = activePointerId
+                                    if (trackedId != null) {
+                                        val tracked = event.changes.firstOrNull { it.id.value == trackedId }
+                                        if (tracked != null && !tracked.pressed) {
+                                            finalizeActiveStroke()
+                                        }
+                                    }
+                                }
+                                PointerEventType.Press -> {
+                                    if (activePointerId == null) {
+                                        val pressChange = eligibleChanges.firstOrNull { c ->
+                                            c.pressed && (c.type != PointerType.Mouse || event.buttons.isPrimaryPressed)
+                                        } ?: continue
+                                        val ptrType = pressChange.type
+                                        val isStylusOrEraser = ptrType == PointerType.Stylus || ptrType == PointerType.Eraser
+                                        val state = latestInkState
+                                        val tool = if (ptrType == PointerType.Eraser) InkToolId.ERASER else state.effectiveTool
+                                        activePointerId = pressChange.id.value
+                                        activeStrokeTool = tool
+                                        activeStrokeColor = state.activeColor
+                                        activeStrokeWidthDp = state.widthDpFor(tool)
+                                        val firstPt = toInkPoint(
+                                            pressChange.position.x,
+                                            pressChange.position.y,
+                                            pressChange.pressure,
+                                            if (isStylusOrEraser) 0.5f else 0.6f
+                                        )
+                                        startYDp = firstPt.y
+                                        livePoints.clear()
+                                        livePoints.add(firstPt)
+                                        hoverOffset = pressChange.position
+                                        pressChange.consume()
+                                        liveVersion++
+                                        latestOnStarted(startYDp)
+                                    }
+                                }
+                                PointerEventType.Release -> {
+                                    val tracked = event.changes.firstOrNull { it.id.value == activePointerId }
+                                    val mouseReleased = tracked?.type == PointerType.Mouse && !event.buttons.isPrimaryPressed
+                                    if (tracked != null && (!tracked.pressed || mouseReleased)) {
+                                        tracked.consume()
+                                        finalizeActiveStroke()
+                                    }
+                                }
+                                else -> Unit
                             }
-                            else -> Unit
                         }
                     }
+                } finally {
+                    livePoints.clear()
+                    liveVersion++
                 }
             }
     ) {

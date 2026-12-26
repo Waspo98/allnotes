@@ -22,7 +22,7 @@ expect fun PlatformInkSurface(
     isDarkTheme: Boolean,
     stylusOnly: Boolean,
     dryStrokesKey: Any = Unit,
-    onStrokeStarted: () -> Unit,
+    onStrokeStarted: (startYDp: Float) -> Unit,
     onStrokeCommitted: (
         points: List<InkPoint>,
         tool: InkToolId,

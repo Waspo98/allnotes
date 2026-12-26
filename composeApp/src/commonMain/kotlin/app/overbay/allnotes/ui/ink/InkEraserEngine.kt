@@ -182,20 +182,111 @@ object InkEraserEngine {
 
         val pieces = mutableListOf<List<InkPoint>>()
         var current = mutableListOf<InkPoint>()
-        for (i in pts.indices) {
-            if (erased[i]) {
-                if (current.size >= 2) pieces.add(current)
-                current = mutableListOf()
+        var anyPointKept = false
+
+        fun flushCurrent() {
+            if (current.size >= 2) {
+                pieces.add(current)
+            }
+            current = mutableListOf()
+        }
+
+        for (i in 0 until pts.lastIndex) {
+            val a = pts[i]
+            val b = pts[i + 1]
+            val ax = a.x * width
+            val ay = a.y + yShift
+            val bx = b.x * width
+            val by = b.y + yShift
+
+            if (!erased[i] && !erased[i + 1] && !segmentCut[i]) {
+                if (current.isEmpty()) current.add(a)
+                current.add(b)
+                anyPointKept = true
+                continue
+            }
+
+            // Subdivide any segment touched by the eraser so RDP-simplified straight strokes
+            // split cleanly at the eraser boundary rather than collapsing to 1-point stubs.
+            val segLenDp = hypot(bx - ax, by - ay)
+            val steps = (segLenDp / 2f).toInt().coerceIn(8, 128)
+            var prevPt: InkPoint? = null
+            var prevErased = erased[i]
+            if (!erased[i]) {
+                if (current.isEmpty()) current.add(a)
+                prevPt = a
+                anyPointKept = true
             } else {
-                current.add(pts[i])
-                if (i < segmentCut.size && segmentCut[i]) {
-                    if (current.size >= 2) pieces.add(current)
-                    current = mutableListOf()
+                flushCurrent()
+            }
+
+            for (s in 1..steps) {
+                val t = s.toFloat() / steps.toFloat()
+                val sample = if (s == steps) b else interpolatePoint(a, b, t)
+                val sx = sample.x * width
+                val sy = sample.y + yShift
+                val isErased = if (s == steps) erased[i + 1] else pointHitsPolyline(sx, sy, eraserDp, hitRadius)
+
+                if (isErased) {
+                    if (!prevErased && prevPt != null) {
+                        val boundary = refineBoundary(prevPt, sample, insideStart = false, width, yShift, eraserDp, hitRadius)
+                        if (current.isNotEmpty() && hypot((boundary.x - current.last().x) * width, boundary.y - current.last().y) > 0.05f) {
+                            current.add(boundary)
+                        }
+                        flushCurrent()
+                    }
+                    prevErased = true
+                    prevPt = sample
+                } else {
+                    anyPointKept = true
+                    if (prevErased && prevPt != null) {
+                        val boundary = refineBoundary(prevPt, sample, insideStart = true, width, yShift, eraserDp, hitRadius)
+                        current.add(boundary)
+                    }
+                    if (current.isEmpty() || hypot((sample.x - current.last().x) * width, sample.y - current.last().y) > 0.25f || s == steps) {
+                        current.add(sample)
+                    }
+                    prevErased = false
+                    prevPt = sample
                 }
             }
         }
-        if (current.size >= 2) pieces.add(current)
+        flushCurrent()
+
+        if (!anyPointKept) return emptyList()
         return pieces
+    }
+
+    private fun interpolatePoint(a: InkPoint, b: InkPoint, t: Float): InkPoint = InkPoint(
+        x = a.x + (b.x - a.x) * t,
+        y = a.y + (b.y - a.y) * t,
+        pressure = a.pressure + (b.pressure - a.pressure) * t,
+        tilt = a.tilt + (b.tilt - a.tilt) * t,
+        orientation = a.orientation + (b.orientation - a.orientation) * t
+    )
+
+    private fun refineBoundary(
+        p0: InkPoint,
+        p1: InkPoint,
+        insideStart: Boolean,
+        width: Float,
+        yShift: Float,
+        eraserDp: List<Pair<Float, Float>>,
+        hitRadius: Float
+    ): InkPoint {
+        var lo = 0f
+        var hi = 1f
+        repeat(6) {
+            val mid = (lo + hi) * 0.5f
+            val mp = interpolatePoint(p0, p1, mid)
+            val hit = pointHitsPolyline(mp.x * width, mp.y + yShift, eraserDp, hitRadius)
+            if (hit == insideStart) {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        return interpolatePoint(p0, p1, if (insideStart) hi else lo)
     }
 
     private fun pointHitsPolyline(

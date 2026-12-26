@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -47,6 +48,7 @@ fun PageAnnotationOverlay(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val density = LocalDensity.current
     var viewportWidthDp by remember { mutableFloatStateOf(360f) }
+    var strokeStartAnchor by remember { mutableStateOf<Pair<String, Float>?>(null) }
 
     val headerKey = pageHeaderItemKey(page.id)
     val decodedAnnotations = remember(page.annotations) {
@@ -104,14 +106,21 @@ fun PageAnnotationOverlay(
                 isDarkTheme = isDark,
                 stylusOnly = inkState.shouldRejectFingerInk,
                 dryStrokesKey = page.annotations,
-                onStrokeStarted = {},
-                onStrokeCommitted = { rawPoints, tool, color, widthDp, startYDp ->
+                onStrokeStarted = { startYDp ->
                     val startYPx = with(density) { startYDp.dp.toPx() }
-                    val (anchorId, anchorTopPx) = resolveAnchorBlockForY(
+                    strokeStartAnchor = resolveAnchorBlockForY(
                         listState = listState,
                         headerKey = headerKey,
                         touchYPx = startYPx
                     )
+                },
+                onStrokeCommitted = { rawPoints, tool, color, widthDp, startYDp ->
+                    val (anchorId, anchorTopPx) = strokeStartAnchor ?: resolveAnchorBlockForY(
+                        listState = listState,
+                        headerKey = headerKey,
+                        touchYPx = with(density) { startYDp.dp.toPx() }
+                    )
+                    strokeStartAnchor = null
                     val anchorTopDp = with(density) { anchorTopPx.toDp().value }
                     val relativePoints = rawPoints.map { pt -> pt.copy(y = pt.y - anchorTopDp) }
                     val simplified = InkPointCodec.simplify(relativePoints, viewportWidthDp)
