@@ -454,11 +454,45 @@ class NoteRepository(
         }
     }
 
+    fun <R> transformPageAtomically(
+        pageId: String,
+        debounced: (R) -> Boolean = { false },
+        compute: (NotePage) -> Pair<NotePage?, R>
+    ): R? {
+        val outcome = platformSynchronized(stateLock) {
+            val current = _snapshot.value
+            val targetPage = current.pages.firstOrNull { it.id == pageId } ?: return@platformSynchronized null
+            val (nextPage, result) = compute(targetPage)
+            if (nextPage != null) {
+                val now = nextTimestampMsLocked()
+                val stamped = nextPage.copy(updatedAtEpochMs = now)
+                isUntouchedStarterSeed = false
+                storageLoadFailed = false
+                val updatedPages = current.pages.map { if (it.id == pageId) stamped else it }
+                val cleanedTombstones = current.tombstones.filterNot {
+                    it.id == pageId && it.kind == EntityKind.PAGE
+                }
+                _snapshot.value = current.copy(
+                    pages = updatedPages,
+                    revision = current.revision + 1,
+                    tombstones = cleanedTombstones
+                )
+                if (now > maxKnownEntityEpochMs) {
+                    maxKnownEntityEpochMs = now
+                }
+            }
+            Triple(nextPage != null, debounced(result), result)
+        } ?: return null
+        val (didWrite, isDebounced, result) = outcome
+        if (didWrite) {
+            persistence.recordPageWrite(pageId, debounced = isDebounced)
+        }
+        return result
+    }
+
     suspend fun syncWithServer(): Result<WorkspaceSnapshot> {
         flushPendingWrites()
-        val (provider, pushed, untouchedSeed) = platformSynchronized(stateLock) {
-            Triple(syncProvider, _snapshot.value, isUntouchedStarterSeed)
-        }
+        val untouchedSeed = platformSynchronized(stateLock) { isUntouchedStarterSeed }
         if (untouchedSeed) {
             val pullOutcome = pullFromServerInternal()
             if (pullOutcome.isFailure) return pullOutcome.map { it.first }
@@ -468,13 +502,16 @@ class NoteRepository(
                 return Result.success(pulledSnapshot)
             }
         }
-        val latestPushed = platformSynchronized(stateLock) { _snapshot.value }
-        val result = provider.pushSnapshot(if (untouchedSeed) latestPushed else pushed)
+        val (activeProvider, snapshotToPush) = platformSynchronized(stateLock) {
+            syncProvider to _snapshot.value
+        }
+        val result = activeProvider.pushSnapshot(snapshotToPush)
         return result.map { acknowledged ->
             val committed = platformSynchronized(stateLock) {
                 isUntouchedStarterSeed = false
+                storageLoadFailed = false
                 val currentLive = _snapshot.value
-                val resolved = if (currentLive.revision > latestPushed.revision) {
+                val resolved = if (currentLive.revision > snapshotToPush.revision) {
                     WorkspaceMerger.merge(acknowledged, currentLive)
                 } else {
                     acknowledged

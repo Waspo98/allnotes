@@ -1,6 +1,7 @@
 package app.overbay.allnotes.data
 
 import app.overbay.allnotes.model.WorkspaceSnapshot
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -38,24 +39,32 @@ class HttpSyncProvider(
         }
     }
 
-    override suspend fun pullSnapshot(): Result<WorkspaceSnapshot> = runCatching {
+    override suspend fun pullSnapshot(): Result<WorkspaceSnapshot> = try {
         val headers = buildAuthHeaders()
         val response = if (headers.isEmpty()) transport.get(endpointUrl) else transport.get(endpointUrl, headers)
         if (response.statusCode in 200..299) {
-            json.decodeFromString<WorkspaceSnapshot>(response.body)
+            Result.success(json.decodeFromString<WorkspaceSnapshot>(response.body))
         } else {
-            error("Server GET $endpointUrl failed with HTTP ${response.statusCode}: ${response.body}")
+            Result.failure(IllegalStateException("Server GET $endpointUrl failed with HTTP ${response.statusCode}: ${response.body}"))
         }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
-    override suspend fun pushSnapshot(snapshot: WorkspaceSnapshot): Result<WorkspaceSnapshot> = runCatching {
+    override suspend fun pushSnapshot(snapshot: WorkspaceSnapshot): Result<WorkspaceSnapshot> = try {
         val payload = json.encodeToString(snapshot)
         val headers = buildAuthHeaders()
         val response = if (headers.isEmpty()) transport.post(endpointUrl, payload) else transport.post(endpointUrl, payload, headers)
         if (response.statusCode in 200..299) {
-            json.decodeFromString<WorkspaceSnapshot>(response.body)
+            Result.success(json.decodeFromString<WorkspaceSnapshot>(response.body))
         } else {
-            error("Server POST $endpointUrl failed with HTTP ${response.statusCode}: ${response.body}")
+            Result.failure(IllegalStateException("Server POST $endpointUrl failed with HTTP ${response.statusCode}: ${response.body}"))
         }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 }

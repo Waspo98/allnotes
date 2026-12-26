@@ -1,4 +1,4 @@
-const CACHE_NAME = 'allnotes-pwa-v5';
+const CACHE_NAME = 'allnotes-pwa-v6';
 const APP_SHELL = [
   './',
   './index.html',
@@ -43,6 +43,16 @@ self.addEventListener('fetch', (event) => {
         if (res && res.ok) {
           const copy = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          return res;
+        }
+        if (!res || res.status >= 500) {
+          return caches.match(req).then((cached) => {
+            if (cached) return cached;
+            if (req.mode === 'navigate') {
+              return caches.match('./index.html').then((shell) => shell || res);
+            }
+            return res;
+          });
         }
         return res;
       })

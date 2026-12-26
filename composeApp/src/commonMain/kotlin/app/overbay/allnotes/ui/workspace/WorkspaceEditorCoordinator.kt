@@ -76,9 +76,26 @@ internal class WorkspaceEditorCoordinator(
         updatedSelection: Pair<Int, Int>? = null,
         compute: (List<DocumentBlock>) -> EditorMutationResult
     ) {
-        val page = uiState.value.activePage ?: return
-        val res = compute(page.blocks)
-        if (res.blocks == page.blocks && res.focusRequest == null) {
+        val pageId = uiState.value.activePage?.id ?: return
+        var didMutate = false
+        val res = repository.transformPageAtomically(
+            pageId = pageId,
+            debounced = { result -> debounced && !result.isStructuralConversion }
+        ) { livePage ->
+            val computed = compute(livePage.blocks)
+            if (computed.blocks == livePage.blocks) {
+                null to computed
+            } else {
+                val coalesce = debounced && !computed.isStructuralConversion
+                undoRedo.recordBeforeMutation(
+                    livePage.id, livePage.blocks, livePage.annotations, coalesce, computed.activeBlockId, currentEpochMillis()
+                )
+                didMutate = true
+                livePage.copy(blocks = computed.blocks) to computed
+            }
+        } ?: return
+
+        if (!didMutate && res.focusRequest == null) {
             if (updatedSelection != null && !res.isStructuralConversion) {
                 uiState.update {
                     it.copy(
@@ -90,12 +107,7 @@ internal class WorkspaceEditorCoordinator(
             }
             return
         }
-        if (res.blocks != page.blocks) {
-            val coalesce = debounced && !res.isStructuralConversion
-            undoRedo.recordBeforeMutation(
-                page.id, page.blocks, page.annotations, coalesce, res.activeBlockId, currentEpochMillis()
-            )
-            repository.updatePageBlocks(page.id, res.blocks, debounced = coalesce)
+        if (didMutate) {
             syncState()
             scheduleAutoSync()
         }
@@ -146,20 +158,30 @@ internal class WorkspaceEditorCoordinator(
         debounced: Boolean = false,
         transform: (List<DocumentBlock>) -> List<DocumentBlock>
     ) {
-        val page = uiState.value.activePage ?: return
-        val updatedBlocks = transform(page.blocks)
-        if (updatedBlocks == page.blocks) return
-        undoRedo.recordBeforeMutation(
-            page.id, page.blocks, page.annotations, debounced, keepBlockActive ?: uiState.value.activeBlockId, currentEpochMillis()
-        )
-        repository.updatePageBlocks(page.id, updatedBlocks, debounced = debounced)
+        val pageId = uiState.value.activePage?.id ?: return
+        val activeBefore = uiState.value.activeBlockId
+        val didMutate = repository.transformPageAtomically(
+            pageId = pageId,
+            debounced = { debounced }
+        ) { livePage ->
+            val updatedBlocks = transform(livePage.blocks)
+            if (updatedBlocks == livePage.blocks) {
+                null to false
+            } else {
+                undoRedo.recordBeforeMutation(
+                    livePage.id, livePage.blocks, livePage.annotations, debounced, keepBlockActive ?: activeBefore, currentEpochMillis()
+                )
+                livePage.copy(blocks = updatedBlocks) to true
+            }
+        } ?: return
+        if (!didMutate) return
         syncState()
         uiState.update {
             it.copy(
                 activeBlockId = keepBlockActive ?: it.activeBlockId,
                 structureRevision = if (!debounced) it.structureRevision + 1L else it.structureRevision,
-                canUndo = undoRedo.canUndo(page.id),
-                canRedo = undoRedo.canRedo(page.id)
+                canUndo = undoRedo.canUndo(pageId),
+                canRedo = undoRedo.canRedo(pageId)
             )
         }
         scheduleAutoSync()

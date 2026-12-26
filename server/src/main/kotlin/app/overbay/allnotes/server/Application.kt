@@ -11,6 +11,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -71,17 +72,22 @@ class AllNotesServer(
             }
             when (method) {
                 "GET" -> {
-                    val payload = synchronized(snapshotLock) {
-                        if (snapshotFile.exists()) {
-                            snapshotFile.readText()
-                        } else {
-                            val starter = SampleWorkspaceFactory.createStarterSnapshot()
-                            val serialized = serverJson.encodeToString(starter)
-                            atomicWriteSnapshot(snapshotFile, serialized)
-                            serialized
+                    try {
+                        val payload = synchronized(snapshotLock) {
+                            if (snapshotFile.exists()) {
+                                snapshotFile.readText()
+                            } else {
+                                val starter = SampleWorkspaceFactory.createStarterSnapshot()
+                                val serialized = serverJson.encodeToString(starter)
+                                atomicWriteSnapshot(snapshotFile, serialized)
+                                serialized
+                            }
                         }
+                        sendJson(exchange, 200, payload)
+                    } catch (e: Exception) {
+                        System.err.println("AllNotes server GET /api/v1/sync failed: ${e.message}")
+                        sendJson(exchange, 500, """{"error":"Failed to read workspace snapshot"}""")
                     }
-                    sendJson(exchange, 200, payload)
                 }
                 "POST", "PUT" -> {
                     val body = readBodyWithLimit(exchange, MAX_SYNC_BODY_BYTES)
@@ -89,13 +95,24 @@ class AllNotesServer(
                         sendJson(exchange, 413, """{"error":"Workspace snapshot payload exceeds size limit"}""")
                         return@createContext
                     }
+                    val incoming = try {
+                        serverJson.decodeFromString<WorkspaceSnapshot>(body)
+                    } catch (_: SerializationException) {
+                        sendJson(exchange, 400, """{"error":"Invalid workspace snapshot payload"}""")
+                        return@createContext
+                    } catch (_: IllegalArgumentException) {
+                        sendJson(exchange, 400, """{"error":"Invalid workspace snapshot payload"}""")
+                        return@createContext
+                    }
                     try {
-                        val incoming = serverJson.decodeFromString<WorkspaceSnapshot>(body)
                         val encoded = synchronized(snapshotLock) {
                             val existing = if (snapshotFile.exists()) {
                                 try {
                                     serverJson.decodeFromString<WorkspaceSnapshot>(snapshotFile.readText())
-                                } catch (_: Exception) { null }
+                                } catch (e: Exception) {
+                                    System.err.println("AllNotes server: refusing to overwrite unreadable snapshot: ${e.message}")
+                                    throw IllegalStateException("Server workspace storage is unreadable or corrupted", e)
+                                }
                             } else null
                             val merged = if (existing != null) {
                                 WorkspaceMerger.merge(existing, incoming)
@@ -107,8 +124,11 @@ class AllNotesServer(
                             serialized
                         }
                         sendJson(exchange, 200, encoded)
+                    } catch (e: IllegalStateException) {
+                        sendJson(exchange, 500, """{"error":"Server workspace storage is unreadable or corrupted"}""")
                     } catch (e: Exception) {
-                        sendJson(exchange, 400, """{"error":"Invalid workspace snapshot payload"}""")
+                        System.err.println("AllNotes server POST /api/v1/sync failed: ${e.message}")
+                        sendJson(exchange, 500, """{"error":"Failed to persist workspace snapshot"}""")
                     }
                 }
                 else -> sendJson(exchange, 405, """{"error":"Method not allowed"}""")

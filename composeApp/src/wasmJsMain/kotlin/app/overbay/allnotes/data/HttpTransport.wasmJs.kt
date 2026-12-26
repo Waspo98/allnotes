@@ -51,6 +51,9 @@ class WasmHttpTransport(
         xhr.ontimeout = {
             completeOnce(HttpResponseData(504, "Request timed out"))
         }
+        xhr.onabort = {
+            completeOnce(HttpResponseData(499, "Request aborted"))
+        }
 
         continuation.invokeOnCancellation {
             settled = true

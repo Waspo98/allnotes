@@ -21,34 +21,27 @@ internal class WorkspaceSyncController(
     private val onSettingsSaved: (endpointUrl: String, useRemoteHttp: Boolean) -> Unit
 ) {
     private val syncMutex = Mutex()
-    private var autoSyncJob: Job? = null
+    private var debounceJob: Job? = null
+    private var syncQueued = false
 
     fun syncOnLaunchIfEnabled() {
         if (!repository.isRemoteSyncEnabled) {
             onStatusChange(SyncStatus.LOCAL_READY)
             return
         }
-        scope.launch {
-            syncMutex.withLock {
-                onStatusChange(SyncStatus.SYNCING)
-                val res = repository.syncOnLaunch(
-                    pushLocalIfAhead = repository.preferences.value.autoSyncOnEdit
-                )
-                onStatusChange(if (res.isSuccess) SyncStatus.SYNCED else SyncStatus.OFFLINE)
-            }
+        enqueueSync {
+            repository.syncOnLaunch(
+                pushLocalIfAhead = repository.preferences.value.autoSyncOnEdit
+            )
         }
     }
 
     fun scheduleAutoSyncIfEnabled(preferences: app.overbay.allnotes.model.WorkspacePreferences) {
         if (!preferences.autoSyncOnEdit || !repository.isRemoteSyncEnabled) return
-        autoSyncJob?.cancel()
-        autoSyncJob = scope.launch {
+        debounceJob?.cancel()
+        debounceJob = scope.launch {
             delay(1500L)
-            syncMutex.withLock {
-                onStatusChange(SyncStatus.SYNCING)
-                val result = repository.syncWithServer()
-                onStatusChange(if (result.isSuccess) SyncStatus.SYNCED else SyncStatus.OFFLINE)
-            }
+            enqueueSync { repository.syncWithServer() }
         }
     }
 
@@ -58,7 +51,7 @@ internal class WorkspaceSyncController(
         authToken: String,
         autoSync: Boolean
     ) {
-        autoSyncJob?.cancel()
+        debounceJob?.cancel()
         val cleanUrl = endpointUrl.trim().ifEmpty { DEFAULT_SYNC_ENDPOINT }
         val cleanToken = authToken.trim()
         repository.updatePreferences {
@@ -81,16 +74,28 @@ internal class WorkspaceSyncController(
     }
 
     fun triggerManualSync() {
-        autoSyncJob?.cancel()
+        debounceJob?.cancel()
         if (!repository.isRemoteSyncEnabled) {
             repository.flushPendingWrites()
             onStatusChange(SyncStatus.LOCAL_READY)
             return
         }
+        enqueueSync { repository.syncWithServer() }
+    }
+
+    private fun enqueueSync(run: suspend () -> Result<*>) {
+        if (syncMutex.isLocked) {
+            syncQueued = true
+            return
+        }
         scope.launch {
             syncMutex.withLock {
                 onStatusChange(SyncStatus.SYNCING)
-                val result = repository.syncWithServer()
+                var result = run()
+                while (syncQueued) {
+                    syncQueued = false
+                    result = repository.syncWithServer()
+                }
                 onStatusChange(if (result.isSuccess) SyncStatus.SYNCED else SyncStatus.OFFLINE)
             }
         }
