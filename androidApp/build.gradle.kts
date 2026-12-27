@@ -59,8 +59,8 @@ android {
         resValue("string", "app_name", if (isBetaApp) "AllNotes Beta" else "AllNotes")
         minSdk = 24
         targetSdk = 36
-        versionCode = 7
-        versionName = if (isBetaApp) "0.3.1-beta" else "0.3.1"
+        versionCode = 8
+        versionName = if (isBetaApp) "0.3.2-beta" else "0.3.2"
     }
 
     signingConfigs {
