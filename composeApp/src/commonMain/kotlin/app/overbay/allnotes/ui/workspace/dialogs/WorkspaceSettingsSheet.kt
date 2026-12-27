@@ -40,7 +40,7 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,11 +65,11 @@ internal fun WorkspaceSettingsSheet(
     onDismiss: () -> Unit
 ) {
     val prefs = state.preferences
-    var endpoint by remember { mutableStateOf(state.syncEndpointUrl) }
-    var useHttp by remember { mutableStateOf(state.useRemoteHttpSync) }
-    var authToken by remember { mutableStateOf(prefs.syncAuthToken) }
-    var autoSync by remember { mutableStateOf(prefs.autoSyncOnEdit) }
-    var showServerDetails by remember { mutableStateOf(useHttp || authToken.isNotBlank()) }
+    var endpoint by rememberSaveable { mutableStateOf(state.syncEndpointUrl) }
+    var useHttp by rememberSaveable { mutableStateOf(state.useRemoteHttpSync) }
+    var authToken by rememberSaveable { mutableStateOf(prefs.syncAuthToken) }
+    var autoSync by rememberSaveable { mutableStateOf(prefs.autoSyncOnEdit) }
+    var showServerDetails by rememberSaveable { mutableStateOf(useHttp || authToken.isNotBlank()) }
 
     val draft = SettingsDraftState(
         endpoint = endpoint,

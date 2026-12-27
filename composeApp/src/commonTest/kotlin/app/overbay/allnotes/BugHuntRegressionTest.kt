@@ -7,6 +7,7 @@ import app.overbay.allnotes.data.SampleWorkspaceFactory
 import app.overbay.allnotes.data.SnapshotLoadResult
 import app.overbay.allnotes.data.SqlDelightNoteStore
 import app.overbay.allnotes.data.SyncProvider
+import app.overbay.allnotes.data.SyncStatus
 import app.overbay.allnotes.data.markdown.MarkdownCodec
 import app.overbay.allnotes.db.AllNotesDatabase
 import app.overbay.allnotes.model.ChecklistItem
@@ -30,6 +31,7 @@ import app.overbay.allnotes.ui.workspace.BlockMutationEngine
 import app.overbay.allnotes.ui.workspace.EditorInputController
 import app.overbay.allnotes.ui.workspace.PageSnippetExtractor
 import app.overbay.allnotes.ui.workspace.WorkspaceAction
+import app.overbay.allnotes.ui.workspace.WorkspaceSyncController
 import app.overbay.allnotes.ui.workspace.WorkspaceViewModel
 import java.util.Properties
 import kotlin.test.Test
@@ -38,7 +40,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 
 private class RegressionMemoryStorage(
@@ -90,15 +97,34 @@ class BugHuntRegressionTest {
     }
 
     @Test
-    fun loadSnapshotErrorDoesNotOverwriteExistingStorageWithStarter() {
+    fun loadSnapshotErrorDoesNotOverwriteExistingStorageWithStarter() = runBlocking {
         val storage = RegressionMemoryStorage(
             loadResult = SnapshotLoadResult.Error("SQLiteBlobTooBigException")
         )
-        val repo = NoteRepository(storage = storage)
+        var pullCalls = 0
+        var pushCalls = 0
+        val provider = object : SyncProvider {
+            override val endpointUrl: String = "https://test.overbay.app/api/v1/sync"
+            override suspend fun pullSnapshot(): Result<WorkspaceSnapshot> {
+                pullCalls++
+                return Result.success(SampleWorkspaceFactory.createStarterSnapshot())
+            }
+            override suspend fun pushSnapshot(snapshot: WorkspaceSnapshot): Result<WorkspaceSnapshot> {
+                pushCalls++
+                return Result.success(snapshot)
+            }
+        }
+        val repo = NoteRepository(storage = storage, syncProvider = provider)
         assertEquals(0, storage.saveSnapshotCalls)
         assertNull(storage.savedSnapshot)
         assertTrue(repo.storageErrors.replayCache.isNotEmpty())
         assertTrue(repo.storageErrors.replayCache.first().contains("preserved"))
+
+        assertTrue(repo.syncWithServer().isFailure, "syncWithServer must pause after storage load error")
+        assertTrue(repo.pullFromServer().isFailure, "pullFromServer must pause after storage load error")
+        assertEquals(0, pullCalls)
+        assertEquals(0, pushCalls)
+        assertEquals(0, storage.saveSnapshotCalls)
     }
 
     @Test
@@ -441,5 +467,90 @@ class BugHuntRegressionTest {
         vm.deleteBlock(draw.id)
         assertNull(vm.uiState.value.inkState.fullScreenDrawingBlockId)
         assertNull(vm.uiState.value.inkState.activeDrawingBlockId)
+    }
+
+    @Test
+    fun syncControllerReleasesQueueOnThrowAndHonorsDisableWhileQueued() = runBlocking {
+        val storage = RegressionMemoryStorage(
+            loadResult = SnapshotLoadResult.Found(SampleWorkspaceFactory.createStarterSnapshot())
+        )
+        var callCount = 0
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        val provider = object : SyncProvider {
+            override val endpointUrl: String = "https://test.overbay.app/api/v1/sync"
+            override suspend fun pullSnapshot(): Result<WorkspaceSnapshot> =
+                Result.success(SampleWorkspaceFactory.createStarterSnapshot())
+            override suspend fun pushSnapshot(snapshot: WorkspaceSnapshot): Result<WorkspaceSnapshot> {
+                callCount++
+                when (callCount) {
+                    1 -> throw IllegalStateException("Unexpected sync crash")
+                    2 -> return Result.success(snapshot)
+                    3 -> {
+                        started.complete(Unit)
+                        gate.await()
+                        return Result.success(snapshot)
+                    }
+                    else -> return Result.success(snapshot)
+                }
+            }
+        }
+        val repo = NoteRepository(storage = storage, syncProvider = provider, allowAutoHttpSync = false)
+        val statuses = mutableListOf<SyncStatus>()
+        val handler = CoroutineExceptionHandler { _, _ -> }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined + handler)
+        try {
+            val controller = WorkspaceSyncController(
+                repository = repo,
+                scope = scope,
+                onStatusChange = { statuses.add(it) },
+                onSettingsSaved = { _, _ -> }
+            )
+
+            // 1) Exception out of run() must still release syncRunning in finally.
+            controller.triggerManualSync()
+            assertEquals(1, callCount)
+            controller.triggerManualSync()
+            assertEquals(2, callCount)
+            assertEquals(SyncStatus.SYNCED, statuses.last())
+
+            // 2) Disabling remote sync while another sync is queued must end at LOCAL_READY, not SYNCED.
+            controller.triggerManualSync()
+            started.await()
+            controller.triggerManualSync() // sets syncQueued = true
+            controller.saveSettingsAndSync("https://test.overbay.app/api/v1/sync", useRemoteHttp = false, authToken = "", autoSync = false)
+            gate.complete(Unit)
+            assertEquals(3, callCount, "Queued stale sync must not execute after disabling remote sync")
+            assertEquals(SyncStatus.LOCAL_READY, statuses.last())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun titleAndSearchFocusTrackNonBlockFocusIndependently() {
+        val repo = NoteRepository(storage = RegressionMemoryStorage())
+        val vm = WorkspaceViewModel(repository = repo, coroutineDispatcher = Dispatchers.Unconfined)
+        val blockId = vm.uiState.value.activePage!!.blocks.first().id
+
+        vm.setActiveBlockId(blockId)
+        assertFalse(vm.uiState.value.isNonBlockTextFocused)
+
+        vm.dispatch(WorkspaceAction.SetTitleFocused(true))
+        assertTrue(vm.uiState.value.isTitleFocused)
+        assertTrue(vm.uiState.value.isNonBlockTextFocused)
+        assertNull(vm.uiState.value.activeBlockId)
+
+        vm.dispatch(WorkspaceAction.SetSearchFocused(true))
+        assertTrue(vm.uiState.value.isSearchFocused)
+        assertTrue(vm.uiState.value.isNonBlockTextFocused)
+
+        vm.dispatch(WorkspaceAction.SetSearchFocused(false))
+        assertFalse(vm.uiState.value.isSearchFocused)
+        assertTrue(vm.uiState.value.isTitleFocused)
+        assertTrue(vm.uiState.value.isNonBlockTextFocused)
+
+        vm.dispatch(WorkspaceAction.SetTitleFocused(false))
+        assertFalse(vm.uiState.value.isNonBlockTextFocused)
     }
 }

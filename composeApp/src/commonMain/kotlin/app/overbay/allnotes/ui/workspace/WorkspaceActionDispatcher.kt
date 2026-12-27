@@ -79,6 +79,16 @@ internal object WorkspaceActionDispatcher {
             WorkspaceAction.Redo -> vm.performRedo()
 
             is WorkspaceAction.SetActiveBlock -> vm.setActiveBlockId(action.blockId)
+            is WorkspaceAction.SetTitleFocused -> vm.updateUiState { state ->
+                state.copy(
+                    isTitleFocused = action.focused,
+                    activeBlockId = if (action.focused) null else state.activeBlockId,
+                    selectionStart = if (action.focused) 0 else state.selectionStart,
+                    selectionEnd = if (action.focused) 0 else state.selectionEnd,
+                    mobileAccessoryMenu = if (action.focused) MobileAccessoryMenu.NONE else state.mobileAccessoryMenu
+                )
+            }
+            is WorkspaceAction.SetSearchFocused -> vm.updateUiState { it.copy(isSearchFocused = action.focused) }
             is WorkspaceAction.UpdateActiveSelection -> vm.updateUiState {
                 it.copy(
                     activeBlockId = action.blockId,

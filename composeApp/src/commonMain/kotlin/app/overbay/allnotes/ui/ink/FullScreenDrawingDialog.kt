@@ -160,8 +160,8 @@ fun FullScreenDrawingDialog(
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxSize()
                                 .widthIn(max = 720.dp)
+                                .fillMaxSize()
                                 .clipToBounds()
                                 .onSizeChanged { sz ->
                                     canvasWidthDp = with(density) { sz.width.toDp().value }.coerceAtLeast(160f)

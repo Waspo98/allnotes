@@ -170,6 +170,10 @@ actual fun rememberPlatformAttachmentExporter(
                 }
             }
             staged.onSuccess { tempPath ->
+                val previousTempPath = pendingExportPath
+                if (previousTempPath != null && previousTempPath != tempPath) {
+                    runCatching { File(previousTempPath).delete() }
+                }
                 pendingExportName = safeName
                 pendingExportPath = tempPath
                 val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -177,7 +181,14 @@ actual fun rememberPlatformAttachmentExporter(
                     type = mimeType.ifBlank { "*/*" }
                     putExtra(Intent.EXTRA_TITLE, safeName)
                 }
-                launcher.launch(intent)
+                try {
+                    launcher.launch(intent)
+                } catch (e: Exception) {
+                    pendingExportName = null
+                    pendingExportPath = null
+                    runCatching { File(tempPath).delete() }
+                    currentOnError(e.message ?: "No document saver available.")
+                }
             }.onFailure {
                 currentOnError(it.message ?: "Failed to prepare attachment export.")
             }

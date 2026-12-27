@@ -72,6 +72,9 @@ internal class WorkspaceSyncController(
             LocalLoopbackSyncProvider(cleanUrl)
         }
         repository.configureSyncProvider(provider)
+        if (!useRemoteHttp) {
+            platformSynchronized(queueLock) { syncQueued = false }
+        }
         onSettingsSaved(cleanUrl, useRemoteHttp)
         triggerManualSync()
     }
@@ -98,23 +101,40 @@ internal class WorkspaceSyncController(
         }
         if (!shouldStart) return
         scope.launch {
-            syncMutex.withLock {
-                onStatusChange(SyncStatus.SYNCING)
-                var result = run()
-                while (true) {
-                    val runAgain = platformSynchronized(queueLock) {
-                        if (syncQueued) {
-                            syncQueued = false
-                            true
-                        } else {
-                            syncRunning = false
-                            false
+            var released = false
+            try {
+                syncMutex.withLock {
+                    onStatusChange(SyncStatus.SYNCING)
+                    var result = run()
+                    while (true) {
+                        val runAgain = platformSynchronized(queueLock) {
+                            if (syncQueued && repository.isRemoteSyncEnabled) {
+                                syncQueued = false
+                                true
+                            } else {
+                                syncQueued = false
+                                syncRunning = false
+                                released = true
+                                false
+                            }
                         }
+                        if (!runAgain) break
+                        result = repository.syncWithServer()
                     }
-                    if (!runAgain) break
-                    result = repository.syncWithServer()
+                    val finalStatus = when {
+                        !repository.isRemoteSyncEnabled -> SyncStatus.LOCAL_READY
+                        result.isSuccess -> SyncStatus.SYNCED
+                        else -> SyncStatus.OFFLINE
+                    }
+                    onStatusChange(finalStatus)
                 }
-                onStatusChange(if (result.isSuccess) SyncStatus.SYNCED else SyncStatus.OFFLINE)
+            } finally {
+                if (!released) {
+                    platformSynchronized(queueLock) {
+                        syncRunning = false
+                        syncQueued = false
+                    }
+                }
             }
         }
     }

@@ -491,6 +491,11 @@ class NoteRepository(
     }
 
     suspend fun syncWithServer(): Result<WorkspaceSnapshot> {
+        if (platformSynchronized(stateLock) { storageLoadFailed }) {
+            return Result.failure(
+                IllegalStateException("Sync paused because local workspace storage could not be loaded. Existing storage was preserved.")
+            )
+        }
         flushPendingWrites()
         val untouchedSeed = platformSynchronized(stateLock) { isUntouchedStarterSeed }
         if (untouchedSeed) {
@@ -509,7 +514,6 @@ class NoteRepository(
         return result.map { acknowledged ->
             val committed = platformSynchronized(stateLock) {
                 isUntouchedStarterSeed = false
-                storageLoadFailed = false
                 val currentLive = _snapshot.value
                 val resolved = if (currentLive.revision > snapshotToPush.revision) {
                     WorkspaceMerger.merge(acknowledged, currentLive)
@@ -541,6 +545,11 @@ class NoteRepository(
     }
 
     private suspend fun pullFromServerInternal(): Result<Pair<WorkspaceSnapshot, Boolean>> {
+        if (platformSynchronized(stateLock) { storageLoadFailed }) {
+            return Result.failure(
+                IllegalStateException("Sync paused because local workspace storage could not be loaded. Existing storage was preserved.")
+            )
+        }
         flushPendingWrites()
         val provider = platformSynchronized(stateLock) { syncProvider }
         val result = provider.pullSnapshot()

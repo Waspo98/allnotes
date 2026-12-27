@@ -72,6 +72,8 @@ sealed interface WorkspaceAction {
 
     // Block Selection, Cursor Focus & Ordering
     data class SetActiveBlock(val blockId: String?) : WorkspaceAction
+    data class SetTitleFocused(val focused: Boolean) : WorkspaceAction
+    data class SetSearchFocused(val focused: Boolean) : WorkspaceAction
     data class UpdateActiveSelection(val blockId: String, val selectionStart: Int, val selectionEnd: Int) : WorkspaceAction
     data class ConsumeFocusRequest(val requestToken: Long) : WorkspaceAction
     data object FocusOrAppendTrailingParagraph : WorkspaceAction

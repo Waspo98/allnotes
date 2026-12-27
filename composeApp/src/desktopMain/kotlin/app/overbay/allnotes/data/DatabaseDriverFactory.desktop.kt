@@ -1,5 +1,6 @@
 package app.overbay.allnotes.data
 
+import app.cash.sqldelight.TransacterImpl
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
@@ -71,13 +72,8 @@ actual class DatabaseDriverFactory(
     }
 
     private fun runInTransaction(driver: SqlDriver, block: () -> Unit) {
-        driver.execute(null, "BEGIN IMMEDIATE;", 0)
-        try {
+        object : TransacterImpl(driver) {}.transaction {
             block()
-            driver.execute(null, "COMMIT;", 0)
-        } catch (t: Throwable) {
-            runCatching { driver.execute(null, "ROLLBACK;", 0) }
-            throw t
         }
     }
 
@@ -93,6 +89,13 @@ actual class DatabaseDriverFactory(
     private fun tableExists(driver: SqlDriver, tableName: String): Boolean = driver.executeQuery(
         identifier = null,
         sql = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '$tableName' LIMIT 1;",
+        mapper = { cursor -> QueryResult.Value(cursor.next().value) },
+        parameters = 0
+    ).value
+
+    private fun indexExists(driver: SqlDriver, indexName: String): Boolean = driver.executeQuery(
+        identifier = null,
+        sql = "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = '$indexName' LIMIT 1;",
         mapper = { cursor -> QueryResult.Value(cursor.next().value) },
         parameters = 0
     ).value
@@ -117,8 +120,8 @@ actual class DatabaseDriverFactory(
     private fun inferLegacySchemaVersion(driver: SqlDriver): Long = when {
         columnExists(driver, "note_page", "annotations_json") -> 5L
         columnExists(driver, "note_section", "is_pinned") -> 4L
-        tableExists(driver, "deleted_entity") -> 3L
-        tableExists(driver, "workspace_preferences") -> 2L
+        indexExists(driver, "idx_note_page_section_sort") && indexExists(driver, "idx_deleted_entity_ts") -> 3L
+        tableExists(driver, "deleted_entity") && tableExists(driver, "workspace_preferences") -> 2L
         else -> 1L
     }
 

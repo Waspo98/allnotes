@@ -94,6 +94,8 @@ data class WorkspaceUiState(
     val structureRevision: Long = 0L,
     val searchFocusRequestToken: Long = 0L,
     val titleFocusRequestToken: Long = 0L,
+    val isTitleFocused: Boolean = false,
+    val isSearchFocused: Boolean = false,
     val previewAttachment: DocumentBlock.Attachment? = null,
     val pendingDeletePageId: String? = null,
     val inkState: InkToolState = InkToolState(),
@@ -215,6 +217,9 @@ data class WorkspaceUiState(
     val activeBlock: DocumentBlock? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         activePage?.blocks?.firstOrNull { it.id == activeBlockId }
     }
+
+    val isNonBlockTextFocused: Boolean
+        get() = isTitleFocused || isSearchFocused
 
     val wordCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {
         val page = activePage ?: return@lazy 0
@@ -418,6 +423,7 @@ internal object HierarchySelectionResolver {
             selectedSectionId = secId,
             selectedPageId = pageId,
             activeBlockId = retainedActiveBlockId,
+            isTitleFocused = if (pageChanged) false else current.isTitleFocused,
             selectionStart = if (retainedActiveBlockId == null) 0 else current.selectionStart,
             selectionEnd = if (retainedActiveBlockId == null) 0 else current.selectionEnd,
             mobileAccessoryMenu = if (retainedActiveBlockId == null) MobileAccessoryMenu.NONE else current.mobileAccessoryMenu,

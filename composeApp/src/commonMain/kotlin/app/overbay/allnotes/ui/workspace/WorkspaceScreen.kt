@@ -146,86 +146,28 @@ fun WorkspaceScreen(
                     }
                     return@onPreviewKeyEvent false
                 }
+                val canFormatPara = !state.isNonBlockTextFocused && state.activeBlock is DocumentBlock.Paragraph
                 when (event.key) {
-                    Key.B -> {
-                        if (state.activeBlock is DocumentBlock.Paragraph) {
-                            viewModel.dispatch(WorkspaceAction.ToggleSelectionSpan(RichSpanKind.BOLD))
-                            true
-                        } else false
-                    }
-                    Key.I -> {
-                        if (state.activeBlock is DocumentBlock.Paragraph) {
-                            viewModel.dispatch(WorkspaceAction.ToggleSelectionSpan(RichSpanKind.ITALIC))
-                            true
-                        } else false
-                    }
-                    Key.U -> {
-                        if (state.activeBlock is DocumentBlock.Paragraph) {
-                            viewModel.dispatch(WorkspaceAction.ToggleSelectionSpan(RichSpanKind.UNDERLINE))
-                            true
-                        } else false
-                    }
-                    Key.K -> {
-                        if (state.activeBlock is DocumentBlock.Paragraph) {
-                            viewModel.dispatch(WorkspaceAction.OpenDialog(ActiveDialog.INSERT_LINK))
-                            true
-                        } else false
-                    }
-                    Key.Z -> {
-                        if (state.activeBlockId == null) {
-                            false
-                        } else {
-                            if (event.isShiftPressed) {
-                                viewModel.dispatch(WorkspaceAction.Redo)
-                            } else {
-                                viewModel.dispatch(WorkspaceAction.Undo)
-                            }
-                            true
-                        }
-                    }
-                    Key.Y -> {
-                        if (state.activeBlockId == null) {
-                            false
-                        } else {
-                            viewModel.dispatch(WorkspaceAction.Redo)
-                            true
-                        }
-                    }
-                    Key.N -> {
-                        viewModel.dispatch(WorkspaceAction.CreatePageInstant(asSubpageOfActive = event.isShiftPressed))
+                    Key.B -> if (canFormatPara) { viewModel.dispatch(WorkspaceAction.ToggleSelectionSpan(RichSpanKind.BOLD)); true } else false
+                    Key.I -> if (canFormatPara) { viewModel.dispatch(WorkspaceAction.ToggleSelectionSpan(RichSpanKind.ITALIC)); true } else false
+                    Key.U -> if (canFormatPara) { viewModel.dispatch(WorkspaceAction.ToggleSelectionSpan(RichSpanKind.UNDERLINE)); true } else false
+                    Key.K -> if (canFormatPara) { viewModel.dispatch(WorkspaceAction.OpenDialog(ActiveDialog.INSERT_LINK)); true } else false
+                    Key.Z -> if (state.isNonBlockTextFocused) false else {
+                        viewModel.dispatch(if (event.isShiftPressed) WorkspaceAction.Redo else WorkspaceAction.Undo)
                         true
                     }
-                    Key.L -> {
-                        if (event.isShiftPressed) {
-                            viewModel.dispatch(WorkspaceAction.InsertChecklist(state.activeBlockId))
-                            true
-                        } else false
-                    }
-                    Key.M -> {
-                        if (event.isShiftPressed && state.activePage != null) {
-                            viewModel.dispatch(WorkspaceAction.OpenDialog(ActiveDialog.MARKDOWN_EXPORT))
-                            true
-                        } else false
-                    }
-                    Key.F -> {
-                        viewModel.dispatch(WorkspaceAction.RequestSearchFocus)
+                    Key.Y -> if (state.isNonBlockTextFocused) false else {
+                        viewModel.dispatch(WorkspaceAction.Redo)
                         true
                     }
-                    Key.P -> {
-                        viewModel.dispatch(WorkspaceAction.OpenDialog(ActiveDialog.QUICK_JUMP))
-                        true
-                    }
-                    Key.S -> {
-                        if (event.isShiftPressed) {
-                            if (state.activeBlock is DocumentBlock.Paragraph) {
-                                viewModel.dispatch(WorkspaceAction.ToggleSelectionSpan(RichSpanKind.STRIKETHROUGH))
-                                true
-                            } else false
-                        } else {
-                            viewModel.dispatch(WorkspaceAction.TriggerSync)
-                            true
-                        }
-                    }
+                    Key.N -> { viewModel.dispatch(WorkspaceAction.CreatePageInstant(asSubpageOfActive = event.isShiftPressed)); true }
+                    Key.L -> if (event.isShiftPressed) { viewModel.dispatch(WorkspaceAction.InsertChecklist(state.activeBlockId)); true } else false
+                    Key.M -> if (event.isShiftPressed && state.activePage != null) { viewModel.dispatch(WorkspaceAction.OpenDialog(ActiveDialog.MARKDOWN_EXPORT)); true } else false
+                    Key.F -> { viewModel.dispatch(WorkspaceAction.RequestSearchFocus); true }
+                    Key.P -> { viewModel.dispatch(WorkspaceAction.OpenDialog(ActiveDialog.QUICK_JUMP)); true }
+                    Key.S -> if (event.isShiftPressed) {
+                        if (canFormatPara) { viewModel.dispatch(WorkspaceAction.ToggleSelectionSpan(RichSpanKind.STRIKETHROUGH)); true } else false
+                    } else { viewModel.dispatch(WorkspaceAction.TriggerSync); true }
                     else -> false
                 }
             }
